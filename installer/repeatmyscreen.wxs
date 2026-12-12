@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Установщик RepeatMyScreen (WiX Toolset 5).
+
+  Ставит repeatmyscreen.exe в Program Files, кладёт ярлык в меню «Пуск»
+  и разрешает программе входящие соединения в брандмауэре Windows –
+  без этого iPhone не увидит ПК или не сможет подключиться.
+
+  Сборка: шаг «Установщик (MSI)» в .github/workflows/ci.yml, там же команды.
+  Нужны WiX Toolset 5 и расширение WixToolset.Firewall.wixext.
+  Переменные: Version, Exe (путь к repeatmyscreen.exe), Icon (путь к .ico).
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:fire="http://wixtoolset.org/schemas/v4/wxs/firewall">
+  <Package Name="RepeatMyScreen"
+           Manufacturer="RepeatMyScreen"
+           Version="$(var.Version)"
+           UpgradeCode="31317c1f-38f3-4532-8ac1-5d4d886e23ab"
+           Scope="perMachine">
+
+    <!-- Новая версия заменяет старую, переустановка той же версии тоже. -->
+    <MajorUpgrade AllowSameVersionUpgrades="yes"
+                  DowngradeErrorMessage="A newer version of RepeatMyScreen is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Icon Id="AppIcon" SourceFile="$(var.Icon)" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="RepeatMyScreen">
+        <Component Id="MainExecutable">
+          <File Id="AppExe" Source="$(var.Exe)" Name="repeatmyscreen.exe" KeyPath="yes">
+            <!--
+              Правило на саму программу, все протоколы: TCP 7000 (AirPlay),
+              UDP 5353 (mDNS, чтобы ПК был виден в «Повторе экрана»)
+              и UDP-порты видео/звука, которые выбираются при подключении.
+              Все профили сети: Windows часто считает домашний Wi-Fi
+              «общественным», и тогда правило только для частных сетей
+              молча не сработало бы.
+            -->
+            <fire:FirewallException Id="FirewallApp"
+                                    Name="RepeatMyScreen"
+                                    Description="AirPlay screen mirroring from iPhone and iPad"
+                                    Scope="any"
+                                    Profile="all" />
+          </File>
+        </Component>
+      </Directory>
+    </StandardDirectory>
+
+    <!--
+      Ярлык в меню «Пуск». Обычный, не «рекламируемый» (Advertise): у
+      рекламируемого Windows 11 показывает пустой значок. Значок берётся из
+      самого exe, он вшит в .rc.
+    -->
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Component Id="StartMenuShortcutComponent">
+        <Shortcut Id="StartMenuShortcut"
+                  Name="RepeatMyScreen"
+                  Description="AirPlay screen mirroring receiver"
+                  Target="[INSTALLFOLDER]repeatmyscreen.exe"
+                  WorkingDirectory="INSTALLFOLDER"
+                  Icon="AppIcon" />
+        <RegistryValue Root="HKCU" Key="Software\RepeatMyScreen" Name="StartMenuShortcut"
+                       Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+
+    <Feature Id="Main" Title="RepeatMyScreen">
+      <ComponentRef Id="MainExecutable" />
+      <ComponentRef Id="StartMenuShortcutComponent" />
+    </Feature>
+  </Package>
+</Wix>

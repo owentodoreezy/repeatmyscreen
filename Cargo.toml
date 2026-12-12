@@ -1,0 +1,32 @@
+[workspace]
+resolver = "2"
+members = ["crates/*", "tools/*"]
+
+[workspace.package]
+version = "1.0.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+
+[workspace.dependencies]
+ed25519-dalek = { version = "2", features = ["rand_core"] }
+rand = "0.8"
+hex = "0.4"
+thiserror = "2"
+tracing = "0.1"
+x25519-dalek = { version = "2", features = ["static_secrets"] }
+sha2 = "0.10"
+aes = "0.8"
+ctr = "0.9"
+plist = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "macros", "time", "signal", "sync"] }
+socket2 = "0.6"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+
+# Декодер звука и проигрыватель считают много: без оптимизации отладочная
+# сборка не успевает за реальным временем.
+[profile.dev.package.audio]
+opt-level = 3

@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="128" height="128">
+  <!-- Значок для страницы проекта: белая бабочка (assets/butterfly.svg) на тёмном фоне. -->
+  <rect width="256" height="256" rx="56" fill="#111214"/>
+  <g transform="translate(25.6 25.6) scale(0.8)">
+  <defs>
+    <!-- Правая половина; левая – её зеркало. -->
+    <g id="half">
+      <!-- Переднее крыло -->
+      <path d="M133 100 C148 64 186 30 236 30 C234 62 226 92 208 114 C188 128 160 130 134 122 Z"/>
+      <!-- Заднее крыло с хвостиком -->
+      <path d="M134 128 C166 126 198 136 204 160 C208 180 194 196 174 200 C178 214 186 228 198 240 C178 238 162 224 156 206 C146 200 138 182 134 156 Z"/>
+      <!-- Усик с завитком -->
+      <path d="M130 60 C136 40 148 26 162 22 C172 19 178 26 174 32 C171 37 164 35 165 30" fill="none" stroke-width="5" stroke-linecap="round"/>
+    </g>
+    <g id="veins">
+      <path d="M140 116 C168 104 196 80 226 38" fill="none" stroke-width="4"/>
+      <path d="M146 120 C176 116 200 106 214 96" fill="none" stroke-width="4"/>
+      <path d="M140 134 C164 140 186 152 196 172" fill="none" stroke-width="4"/>
+      <circle cx="184" cy="176" r="8"/>
+    </g>
+    <mask id="cut">
+      <rect width="256" height="256" fill="#fff"/>
+      <g fill="#000" stroke="#000">
+        <use href="#veins"/>
+        <use href="#veins" transform="matrix(-1 0 0 1 256 0)"/>
+      </g>
+    </mask>
+  </defs>
+  <g fill="#fff" stroke="#fff" stroke-width="1" stroke-linejoin="round" mask="url(#cut)">
+    <use href="#half"/>
+    <use href="#half" transform="matrix(-1 0 0 1 256 0)"/>
+    <!-- Тело и голова -->
+    <ellipse cx="128" cy="134" rx="6" ry="52"/>
+    <circle cx="128" cy="72" r="9"/>
+  </g>
+  </g>
+</svg>

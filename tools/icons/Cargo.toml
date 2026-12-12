@@ -1,0 +1,11 @@
+[package]
+name = "icons"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Рисует значки .ico из SVG в assets/ (запускать после правки SVG)"
+
+[dependencies]
+resvg = "0.45"
+ico = "0.4"

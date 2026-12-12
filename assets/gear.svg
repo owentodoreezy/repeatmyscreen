@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  <!-- Шестерёнка настроек: восемь зубцов, отверстие посередине. -->
+  <defs>
+    <rect id="tooth" x="10.2" y="1.2" width="3.6" height="5" rx="0.9"/>
+    <mask id="hole">
+      <rect width="24" height="24" fill="#fff"/>
+      <circle cx="12" cy="12" r="3.1" fill="#000"/>
+    </mask>
+  </defs>
+  <g fill="#fff" mask="url(#hole)">
+    <circle cx="12" cy="12" r="7.4"/>
+    <use href="#tooth"/>
+    <use href="#tooth" transform="rotate(45 12 12)"/>
+    <use href="#tooth" transform="rotate(90 12 12)"/>
+    <use href="#tooth" transform="rotate(135 12 12)"/>
+    <use href="#tooth" transform="rotate(180 12 12)"/>
+    <use href="#tooth" transform="rotate(225 12 12)"/>
+    <use href="#tooth" transform="rotate(270 12 12)"/>
+    <use href="#tooth" transform="rotate(315 12 12)"/>
+  </g>
+</svg>

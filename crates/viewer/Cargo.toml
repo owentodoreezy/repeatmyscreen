@@ -1,0 +1,19 @@
+[package]
+name = "viewer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Окно повтора экрана: NV12 → RGB на видеокарте (wgpu), окно winit"
+
+[dependencies]
+rtsp = { path = "../rtsp" }
+stream = { path = "../stream" }
+tracing.workspace = true
+wgpu = "30"
+winit = "0.30"
+pollster = "1"
+bytemuck = { version = "1", features = ["derive"] }
+egui = { version = "0.38", features = ["default_fonts"] }
+egui-wgpu = { version = "0.38", default-features = false }
+egui-winit = { version = "0.38", default-features = false, features = ["clipboard", "x11", "wayland"] }
+resvg = "0.45"
