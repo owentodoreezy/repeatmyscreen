@@ -1,0 +1,19 @@
+[package]
+name = "discovery"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ed25519-dalek.workspace = true
+rand.workspace = true
+hex.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+mdns-sd = { version = "0.22", optional = true }
+
+[features]
+default = ["mdns-sd"]
+
+[dev-dependencies]
+tempfile = "3"

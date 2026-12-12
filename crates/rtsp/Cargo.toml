@@ -1,0 +1,23 @@
+[package]
+name = "rtsp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+discovery = { path = "../discovery", default-features = false }
+pairing = { path = "../pairing" }
+fairplay = { path = "../fairplay" }
+stream = { path = "../stream" }
+plist.workspace = true
+tokio.workspace = true
+socket2.workspace = true
+tracing.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+rand.workspace = true
+ed25519-dalek.workspace = true
+x25519-dalek.workspace = true
+aes.workspace = true
+tempfile = "3"

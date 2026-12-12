@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <!-- Правая половина; левая – её зеркало. -->
+    <g id="half">
+      <!-- Переднее крыло -->
+      <path d="M133 100 C148 64 186 30 236 30 C234 62 226 92 208 114 C188 128 160 130 134 122 Z"/>
+      <!-- Заднее крыло с хвостиком -->
+      <path d="M134 128 C166 126 198 136 204 160 C208 180 194 196 174 200 C178 214 186 228 198 240 C178 238 162 224 156 206 C146 200 138 182 134 156 Z"/>
+      <!-- Усик с завитком -->
+      <path d="M130 62 C138 42 150 30 166 24" fill="none" stroke-width="14" stroke-linecap="round"/>
+    </g>
+    <g id="veins">
+      <path d="M135 125 C160 128 190 125 214 110" fill="none" stroke-width="12"/>
+    </g>
+    <mask id="cut">
+      <rect width="256" height="256" fill="#fff"/>
+      <g fill="#000" stroke="#000">
+        <use href="#veins"/>
+        <use href="#veins" transform="matrix(-1 0 0 1 256 0)"/>
+      </g>
+    </mask>
+  </defs>
+  <g fill="#fff" stroke="#fff" stroke-width="1" stroke-linejoin="round" mask="url(#cut)">
+    <use href="#half"/>
+    <use href="#half" transform="matrix(-1 0 0 1 256 0)"/>
+    <!-- Тело и голова -->
+    <ellipse cx="128" cy="134" rx="10" ry="52"/>
+    <circle cx="128" cy="72" r="13"/>
+  </g>
+</svg>

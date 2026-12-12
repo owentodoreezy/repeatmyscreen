@@ -1,0 +1,73 @@
+//! Значок в трее (Windows): белая бабочка и меню «Показать окно», «Настройки»,
+//! «Открыть журнал», «Выход». Двойной щелчок – показать окно.
+//!
+//! Значок живёт в главном потоке: его сообщения разбирает цикл событий окна.
+
+use std::path::PathBuf;
+
+use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+use tray_icon::{Icon, MouseButton, TrayIcon, TrayIconBuilder, TrayIconEvent};
+use viewer::UiEvent;
+
+/// Номер белой бабочки в ресурсах (repeatmyscreen.rc).
+const TRAY_ICON: u16 = 2;
+
+/// Что делать по пунктам меню.
+pub struct Actions {
+    /// Будит окно.
+    pub notify: Box<dyn Fn(UiEvent) + Send + Sync>,
+    /// Остановить сервер и выйти.
+    pub quit: Box<dyn Fn() + Send + Sync>,
+    pub log_file: PathBuf,
+}
+
+/// Создаёт значок. Держать, пока программа работает: удаление убирает его из трея.
+pub fn create(tooltip: &str, actions: Actions) -> Result<TrayIcon, String> {
+    let icon = Icon::from_resource(TRAY_ICON, None).map_err(|e| e.to_string())?;
+    let show = MenuItem::new("Показать окно", true, None);
+    let settings = MenuItem::new("Настройки", true, None);
+    let log = MenuItem::new("Открыть журнал", true, None);
+    let quit = MenuItem::new("Выход", true, None);
+    let menu = Menu::new();
+    menu.append_items(&[
+        &show,
+        &settings,
+        &log,
+        &PredefinedMenuItem::separator(),
+        &quit,
+    ])
+    .map_err(|e| e.to_string())?;
+    let tray = TrayIconBuilder::new()
+        .with_icon(icon)
+        .with_tooltip(tooltip)
+        .with_menu(Box::new(menu))
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let actions = std::sync::Arc::new(actions);
+    let (show_id, settings_id) = (show.id().clone(), settings.id().clone());
+    let (log_id, quit_id) = (log.id().clone(), quit.id().clone());
+    let a = actions.clone();
+    MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |e: MenuEvent| {
+        if e.id == show_id {
+            (a.notify)(UiEvent::ShowWindow);
+        } else if e.id == settings_id {
+            (a.notify)(UiEvent::ShowSettings);
+        } else if e.id == log_id {
+            crate::open_file(&a.log_file);
+        } else if e.id == quit_id {
+            tracing::info!("выход из меню в трее");
+            (a.quit)();
+        }
+    })));
+    TrayIconEvent::set_event_handler(Some(move |e: TrayIconEvent| {
+        if let TrayIconEvent::DoubleClick {
+            button: MouseButton::Left,
+            ..
+        } = e
+        {
+            (actions.notify)(UiEvent::ShowWindow);
+        }
+    }));
+    Ok(tray)
+}

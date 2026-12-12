@@ -1,0 +1,7 @@
+/target
+/captures/*
+!/captures/.gitkeep
+*.h264
+!/crates/stream/tests/data/*.h264
+!/crates/mirror-win/tests/*.h264
+/.repeatmyscreen/

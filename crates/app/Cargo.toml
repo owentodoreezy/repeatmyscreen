@@ -1,0 +1,31 @@
+[package]
+name = "app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "repeatmyscreen"
+path = "src/main.rs"
+
+[dependencies]
+discovery = { path = "../discovery" }
+rtsp = { path = "../rtsp" }
+viewer = { path = "../viewer" }
+stream = { path = "../stream" }
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+audio = { path = "../audio" }
+serde = { version = "1", features = ["derive"] }
+toml = "1"
+if-addrs = "0.16"
+
+# Вывод звука: на Windows – WASAPI через cpal.
+[target.'cfg(windows)'.dependencies]
+mirror-win = { path = "../mirror-win" }
+cpal = "0.18"
+tray-icon = "0.28"
+
+[build-dependencies]
+embed-resource = "3"

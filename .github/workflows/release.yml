@@ -1,0 +1,73 @@
+# Выпуск версии: опубликовать Release с тегом v1.2.3 (описание –
+# docs/releases/v1.2.3.md), например: gh release create v1.2.3 --target main
+# --title "RepeatMyScreen 1.2.3" --notes-file docs/releases/v1.2.3.md
+# Workflow проверяет код, собирает установщик MSI и прикладывает его к выпуску.
+# Ручной запуск (Actions → Release → Run workflow) – та же сборка без выпуска.
+name: Release
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name || github.ref }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Проверка
+        run: |
+          cargo fmt --all --check
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+          cargo test --workspace --locked
+
+      - name: Версия совпадает с тегом
+        shell: pwsh
+        run: |
+          $version = ((cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages | Where-Object name -eq 'app').version
+          $tag = "${{ github.event.release.tag_name }}"
+          if ($tag -and "v$version" -ne $tag) { throw "тег $tag, а в Cargo.toml $version" }
+          "VERSION=$version" >> $env:GITHUB_ENV
+
+      - run: cargo build --release --locked -p app
+
+      - name: Установщик (MSI)
+        shell: pwsh
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          $env:PATH += ";$env:USERPROFILE\.dotnet\tools"
+          wix extension add -g WixToolset.Firewall.wixext/5.0.2
+          wix build installer/repeatmyscreen.wxs -arch x64 -ext WixToolset.Firewall.wixext `
+            -d "Version=$env:VERSION" `
+            -d "Exe=$PWD\target\release\repeatmyscreen.exe" `
+            -d "Icon=$PWD\assets\repeatmyscreen.ico" `
+            -o "target/release/RepeatMyScreen-$env:VERSION.msi"
+          if (-not (Test-Path "target/release/RepeatMyScreen-$env:VERSION.msi")) { throw "MSI не собран" }
+
+      - name: Установщик в выпуск
+        if: github.event_name == 'release'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "${{ github.event.release.tag_name }}" "target/release/RepeatMyScreen-$env:VERSION.msi" --clobber
+
+      - name: Установщик для проверки
+        if: github.event_name != 'release'
+        uses: actions/upload-artifact@v4
+        with:
+          name: RepeatMyScreen-msi
+          path: target/release/RepeatMyScreen-*.msi

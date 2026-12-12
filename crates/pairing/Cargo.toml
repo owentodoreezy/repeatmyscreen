@@ -1,0 +1,17 @@
+[package]
+name = "pairing"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ed25519-dalek.workspace = true
+x25519-dalek.workspace = true
+sha2.workspace = true
+aes.workspace = true
+ctr.workspace = true
+rand.workspace = true
+thiserror.workspace = true
+num-bigint = "0.4"
+sha1 = "0.10"
+aes-gcm = "0.10"

@@ -1,0 +1,26 @@
+#pragma code_page(65001)
+// Ресурсы программы для Windows. Значки рисует `cargo run -p icons` из assets/*.svg.
+// 1 – значок файла, окна и панели задач (белая бабочка), 2 – белая бабочка для трея.
+1 ICON "../../assets/repeatmyscreen.ico"
+2 ICON "../../assets/tray.ico"
+
+1 VERSIONINFO
+FILEVERSION 1,0,0,0
+PRODUCTVERSION 1,0,0,0
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "041904B0"
+    BEGIN
+      VALUE "FileDescription", "RepeatMyScreen – повтор экрана iPhone на ПК"
+      VALUE "ProductName", "RepeatMyScreen"
+      VALUE "FileVersion", "1.0.0"
+      VALUE "ProductVersion", "1.0.0"
+      VALUE "OriginalFilename", "repeatmyscreen.exe"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0419, 1200
+  END
+END

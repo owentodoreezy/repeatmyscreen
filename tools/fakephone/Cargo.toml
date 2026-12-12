@@ -1,0 +1,11 @@
+[package]
+name = "fakephone"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Имитатор iPhone для разработки: FairPlay, SETUP, видео из файла .h264 и звук AAC-ELD"
+
+[dependencies]
+fairplay = { path = "../../crates/fairplay" }
+stream = { path = "../../crates/stream" }
+plist.workspace = true
