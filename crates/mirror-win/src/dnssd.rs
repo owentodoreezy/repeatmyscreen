@@ -61,6 +61,9 @@ fn computer_host_name() -> windows::core::Result<String> {
 
 struct Context {
     instance: *mut DNS_SERVICE_INSTANCE,
+    // Windows требует неизменного адреса pCancel до отмены регистрации.
+    // Ячейку заполняет DNS API, код обратных вызовов её не читает.
+    cancel: std::cell::UnsafeCell<DNS_SERVICE_CANCEL>,
     name: String,
     registered: Mutex<Option<mpsc::Sender<u32>>>,
     deregistered: Mutex<Option<mpsc::Sender<u32>>>,
@@ -103,7 +106,7 @@ impl Drop for Guard {
     }
 }
 
-/// Вызывающий владеет экземпляром, выделенным DNS API.
+/// SAFETY: вызывающий владеет экземпляром, выделенным DNS API, или передаёт NULL.
 unsafe fn release_instance(instance: *const DNS_SERVICE_INSTANCE) {
     if !instance.is_null() {
         // SAFETY: каждый экземпляр DNS API передаётся сюда один раз.
@@ -199,12 +202,16 @@ impl Advertiser for WindowsDnsSdAdvertiser {
         }
 
         let (tx, rx) = mpsc::channel();
-        let ctx = Box::into_raw(Box::new(Context {
+        let ctx = Box::new(Context {
             instance,
+            cancel: Default::default(),
             name: info.instance_name.clone(),
             registered: Mutex::new(Some(tx)),
             deregistered: Mutex::new(None),
-        }));
+        });
+        let ctx = Box::into_raw(ctx);
+        // SAFETY: контекст уже размещён по окончательному адресу и жив до снятия.
+        let cancel = unsafe { (*ctx).cancel.get() };
         let request = DNS_SERVICE_REGISTER_REQUEST {
             Version: DNS_QUERY_REQUEST_VERSION1.0,
             pServiceInstance: instance,
@@ -212,10 +219,8 @@ impl Advertiser for WindowsDnsSdAdvertiser {
             pQueryContext: ctx.cast(),
             ..Default::default()
         };
-        let mut cancel = DNS_SERVICE_CANCEL::default();
-
-        // SAFETY: `request` и `instance` живы; `ctx` освобождается только по правилам модуля.
-        let status = unsafe { DnsServiceRegister(&request, Some(&mut cancel)) };
+        // SAFETY: request жив на время вызова, instance и cancel принадлежат ctx.
+        let status = unsafe { DnsServiceRegister(&request, Some(cancel)) };
         if status != DNS_REQUEST_PENDING as u32 {
             // SAFETY: обратного вызова не будет – освобождаем сами.
             unsafe { free_context(ctx) };
@@ -235,7 +240,7 @@ impl Advertiser for WindowsDnsSdAdvertiser {
             }
             Err(_) => {
                 // SAFETY: `cancel` заполнен успешным `DnsServiceRegister`.
-                unsafe { DnsServiceRegisterCancel(&cancel) };
+                unsafe { DnsServiceRegisterCancel(cancel) };
                 // `ctx` не освобождаем: поздний обратный вызов ещё может прийти.
                 Err(fail(format!(
                     "нет ответа за {} с",
@@ -280,6 +285,7 @@ mod tests {
             let (tx, rx) = mpsc::channel();
             let ctx = Box::into_raw(Box::new(Context {
                 instance,
+                cancel: Default::default(),
                 name: String::new(),
                 registered: Mutex::new(Some(tx)),
                 deregistered: Mutex::new(None),
