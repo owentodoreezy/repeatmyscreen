@@ -309,7 +309,9 @@ impl AvClock {
         let limit = 2_000_000_000;
         let mut cur = self.user_offset_ns.load(Ordering::Relaxed);
         loop {
-            let new = (cur + delta_ms * 1_000_000).clamp(-limit, limit);
+            let new = cur
+                .saturating_add(delta_ms.saturating_mul(1_000_000))
+                .clamp(-limit, limit);
             match self.user_offset_ns.compare_exchange(
                 cur,
                 new,
@@ -424,6 +426,13 @@ mod tests {
         // Выключено – сразу.
         c.set_pacing(false);
         assert!(run(1.0, 40, &c).iter().all(|&d| d == 40));
+    }
+
+    #[test]
+    fn extreme_saved_offset_is_clamped_before_conversion() {
+        let c = AvClock::new();
+        assert_eq!(c.adjust_user_offset_ms(i64::MAX), 2000);
+        assert_eq!(c.adjust_user_offset_ms(i64::MIN), -2000);
     }
 
     #[test]
