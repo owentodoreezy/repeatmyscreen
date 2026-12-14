@@ -307,6 +307,7 @@ impl ViewerApp {
         self.show(el);
         if let Some(w) = self.win.as_mut() {
             w.renderer.clear();
+            w.unshown = None;
             w.window
                 .set_title(&window_title(&title, self.home.settings.on_top));
             if self.home.settings.fullscreen {
@@ -340,10 +341,13 @@ impl ViewerApp {
     }
 
     fn frame_ready(&mut self) {
-        let Some(frame) = self.slot.take() else {
+        let Some(mirror) = self.mirror.as_ref() else {
             return;
         };
-        let (Some(w), Some(_)) = (self.win.as_mut(), &self.mirror) else {
+        let Some(frame) = self.slot.take_for(mirror.stream) else {
+            return;
+        };
+        let Some(w) = self.win.as_mut() else {
             return;
         };
         if w.window.is_minimized() == Some(true) {
@@ -640,7 +644,7 @@ impl ApplicationHandler<UiEvent> for ViewerApp {
                     self.end_mirror();
                 }
                 // Кадр, оставшийся от закончившегося потока, не нужен.
-                let _ = self.slot.take();
+                let _ = self.slot.take_for(stream);
             }
             UiEvent::ShowWindow => self.show(el),
             UiEvent::Pin { code, raise } => {

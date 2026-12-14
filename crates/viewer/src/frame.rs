@@ -176,20 +176,38 @@ impl ColorParams {
 /// Последний декодированный кадр. Окно берёт только свежий: если не успело
 /// показать предыдущий, тот просто заменяется – задержка не копится.
 #[derive(Clone, Default)]
-pub struct FrameSlot(Arc<Mutex<Option<Frame>>>);
+pub struct FrameSlot(Arc<Mutex<Option<(u64, Frame)>>>);
 
 impl FrameSlot {
     /// Кладёт кадр. `true` – слот был пуст (окну надо сказать о новом кадре).
     pub fn put(&self, frame: Frame) -> bool {
-        self.0
+        self.put_for(0, frame)
+    }
+
+    /// Событие старого сеанса не заменяет уведомление о первом кадре нового.
+    pub(crate) fn put_for(&self, stream: u64, frame: Frame) -> bool {
+        let old = self
+            .0
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .replace(frame)
-            .is_none()
+            .replace((stream, frame));
+        old.is_none_or(|(id, _)| id != stream)
     }
 
     pub fn take(&self) -> Option<Frame> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).take()
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+            .map(|(_, f)| f)
+    }
+
+    pub(crate) fn take_for(&self, stream: u64) -> Option<Frame> {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take_if(|(id, _)| *id == stream)
+            .map(|(_, f)| f)
     }
 }
 
