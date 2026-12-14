@@ -406,7 +406,6 @@ pub struct Player {
     target_gain: f32,
     stats: PlayerStats,
     rendered: u64,
-    window: Vec<f32>,
 }
 
 impl Player {
@@ -426,7 +425,6 @@ impl Player {
             target_gain: 1.0,
             stats: PlayerStats::default(),
             rendered: 0,
-            window: vec![0.0; 2 * TAPS],
         }
     }
 
@@ -520,6 +518,10 @@ impl Player {
         }
         if data.is_empty() {
             // Тишина: на время прихода не смотрим, опоздавшую не считаем.
+            if s.pos.is_none() && s.arrivals.percentile.is_none() {
+                // До первого звука render ещё не знает задержку и не чистит историю.
+                s.forget_before(ext.saturating_sub(HISTORY));
+            }
             if ext >= s.next_decode || s.pos.is_none() {
                 s.frames.entry(ext).or_insert(data);
             }
@@ -698,11 +700,11 @@ impl Player {
             let i = pos.floor() as u64;
             s.fill_to(i + HALF_TAPS as u64, &mut self.stats);
             let from = (i + 1 - HALF_TAPS as u64 - s.pcm_start) as usize * 2;
-            for (k, w) in self.window.iter_mut().enumerate() {
-                *w = s.pcm[from + k];
-            }
-            self.kernel
-                .interpolate(&self.window, 2, pos - i as f64, &mut lr);
+            // Обычно все отсчёты соседние. Собирать окно нужно только на стыке
+            // двух частей кольцевого буфера, когда фильтр пересекает его конец.
+            let mut scratch = [0.0; 2 * TAPS];
+            let window = stereo_window(&s.pcm, from, &mut scratch);
+            self.kernel.interpolate(window, 2, pos - i as f64, &mut lr);
             self.gain += (self.target_gain - self.gain) * 0.002;
             let g = self.gain * s.fade as f32;
             match oc {
@@ -754,6 +756,25 @@ impl Player {
             );
         }
     }
+}
+
+fn stereo_window<'a>(
+    pcm: &'a VecDeque<f32>,
+    from: usize,
+    scratch: &'a mut [f32; 2 * TAPS],
+) -> &'a [f32] {
+    let (a, b) = pcm.as_slices();
+    if from >= a.len() {
+        let start = from - a.len();
+        return &b[start..start + 2 * TAPS];
+    }
+    let tail = &a[from..];
+    if tail.len() >= 2 * TAPS {
+        return &tail[..2 * TAPS];
+    }
+    scratch[..tail.len()].copy_from_slice(tail);
+    scratch[tail.len()..].copy_from_slice(&b[..2 * TAPS - tail.len()]);
+    scratch
 }
 
 #[cfg(test)]
@@ -1026,6 +1047,81 @@ mod tests {
         assert!(st.error_ms.abs() < 1.0, "{st:?}");
         assert!(sim.check_alignment(80.0, 210_000_000) < 0.15);
         assert_smooth(&sim.out, before, 48_000);
+    }
+
+    #[test]
+    fn stereo_window_matches_indexing_across_wrap() {
+        let mut pcm = VecDeque::from_iter((0..256).map(|i| i as f32));
+        pcm.drain(..128);
+        pcm.extend((256..384).map(|i| i as f32));
+        assert!(!pcm.as_slices().1.is_empty());
+        let mut scratch = [0.0; 2 * TAPS];
+        for from in 0..=pcm.len() - 2 * TAPS {
+            let window = stereo_window(&pcm, from, &mut scratch);
+            for (i, &x) in window.iter().enumerate() {
+                assert_eq!(x, pcm[from + i]);
+            }
+        }
+    }
+
+    #[test]
+    fn half_hour_with_device_drift() {
+        let mut sim = Sim::new(48_000);
+        sim.drift_ppm = -150.0;
+        sim.timing.video_delay_ns = Some(sim.offset + 90_000_000);
+        let mut worst = 0.0_f64;
+        for second in 1..=1800 {
+            sim.run(1.0);
+            let st = sim.p.stats();
+            assert!(sim.p.active() && st.decoded > 0);
+            assert_eq!(
+                (st.missing, st.late, st.jumps),
+                (0, 0, 0),
+                "{second}: {st:?}"
+            );
+            if second >= 60 {
+                worst = worst.max(st.error_ms.abs());
+                assert!(st.error_ms.abs() < 0.05, "{second}: {st:?}");
+            }
+            // Не накапливаем полчаса стереозвука в памяти теста.
+            sim.out.clear();
+        }
+        eprintln!("Наибольшая ошибка после прогрева за 30 минут – {worst:.6} мс");
+    }
+
+    #[test]
+    fn manual_half_second_offsets_and_output_rates() {
+        for (rate, shift) in [(44_100, -500), (48_000, 500), (96_000, -500)] {
+            let mut sim = Sim::new(rate);
+            sim.timing.video_delay_ns = Some(sim.offset + 600_000_000);
+            sim.timing.user_offset_ns = shift * 1_000_000;
+            sim.run(4.0);
+            let expected = (600 + shift) * 1_000_000;
+            assert!(sim.check_alignment(2.0, expected) < 0.15, "{rate}, {shift}");
+            let st = sim.p.stats();
+            assert!((st.delay_ms - 123_000.0 - expected as f64 / 1e6).abs() < 0.01);
+            assert_eq!((st.late, st.jumps, st.missing), (0, 0, 0));
+        }
+    }
+
+    #[test]
+    fn initial_silence_does_not_accumulate_packets() {
+        let mut p = player(48_000);
+        p.start(1);
+        p.sync(1, RTP0, PHONE0 as u64);
+        let mut buf = [0.0; 960];
+        for i in 0..6_000 {
+            let now = PHONE0 + i64::from(i) * FRAME_NS;
+            p.packet(1, RTP0.wrapping_add(i * 480), Vec::new(), now);
+            p.render(&mut buf, now, Timing::default());
+        }
+        let s = p.stream.as_ref().unwrap();
+        assert!(
+            s.frames.len() as u64 <= HISTORY / FRAME + 1,
+            "{}",
+            s.frames.len()
+        );
+        assert_eq!(s.pos, None);
     }
 
     #[test]

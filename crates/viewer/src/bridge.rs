@@ -136,14 +136,20 @@ struct Counters {
 
 /// Поток показа: ждёт срока кадра, кладёт его в слот и будит окно.
 fn pacer(rx: mpsc::Receiver<Out>, slot: FrameSlot, notify: impl Fn(UiEvent), c: Arc<Counters>) {
+    let mut current = 0;
     for out in rx {
         match out {
-            Out::Event(e) => notify(e),
+            Out::Event(e) => {
+                if let UiEvent::StreamStarted { stream, .. } = &e {
+                    current = *stream;
+                }
+                notify(e);
+            }
             Out::Frame(frame, due) => {
                 if let Some(wait) = due.and_then(|d| d.checked_duration_since(Instant::now())) {
                     std::thread::sleep(wait);
                 }
-                if slot.put(frame) {
+                if slot.put_for(current, frame) {
                     c.to_window.fetch_add(1, Ordering::Relaxed);
                     notify(UiEvent::FrameReady);
                 } else {
@@ -394,6 +400,39 @@ mod tests {
             ntp_timestamp: 0,
             new_format: format,
         }
+    }
+
+    #[test]
+    fn reconnect_wakes_window_even_if_previous_frame_is_pending() {
+        let (tx, rx) = mpsc::channel();
+        for stream in 1..=2 {
+            tx.send(Out::Event(UiEvent::StreamStarted {
+                stream,
+                title: String::new(),
+            }))
+            .unwrap();
+            tx.send(Out::Frame(Frame::solid(2, 2, stream as u8, 0, 0), None))
+                .unwrap();
+            tx.send(Out::Event(UiEvent::StreamEnded { stream }))
+                .unwrap();
+        }
+        drop(tx);
+        let slot = FrameSlot::default();
+        let count = std::cell::Cell::new(0);
+        pacer(
+            rx,
+            slot.clone(),
+            |e| {
+                if e == UiEvent::FrameReady {
+                    count.set(count.get() + 1);
+                }
+            },
+            Arc::default(),
+        );
+        // Окно ещё обрабатывает события первого сеанса.
+        assert_eq!(count.get(), 2);
+        assert!(slot.take_for(1).is_none());
+        assert_eq!(slot.take_for(2).unwrap().data[0], 2);
     }
 
     #[test]
