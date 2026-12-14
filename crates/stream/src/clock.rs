@@ -117,7 +117,9 @@ impl HoldState {
 
     /// Кадр готов в местный момент `at` с задержкой `delay`; возвращает задержку показа.
     fn add(&mut self, at: i64, delay: i64) -> i64 {
-        if std::mem::take(&mut self.restart_pending) {
+        // После паузы длиннее окна замеров старые цель и процентиль уже не
+        // относятся к потоку. Иначе первые кадры ждут до очередного пересчёта.
+        if std::mem::take(&mut self.restart_pending) || at - self.last_at > HOLD_WINDOW_NS {
             self.restart(at);
         }
         self.recent.push_back((at, delay));
@@ -426,6 +428,54 @@ mod tests {
         // Выключено – сразу.
         c.set_pacing(false);
         assert!(run(1.0, 40, &c).iter().all(|&d| d == 40));
+    }
+
+    #[test]
+    fn hour_of_video_with_fifty_periods_without_presentation() {
+        let c = AvClock::new();
+        c.set_audio_active(true);
+        let mut resumed = 0;
+        let mut hidden = false;
+        for i in 0..60 * 3600_u64 {
+            let elapsed = i * 1_000_000_000 / 60;
+            // Часы телефона спешат на 100 ppm, готовность гуляет от 40 до 46 мс.
+            let phone = elapsed + elapsed / 10_000;
+            let path = 40_000_000 + (i % 7) * 1_000_000;
+            let at = c.origin + Duration::from_nanos(elapsed + path);
+            let due = c.video_ready(phone, at).unwrap_or(at);
+            let latency = c.local_ns(due) - elapsed as i64;
+            assert!(
+                (40_000_000..=65_000_000).contains(&latency),
+                "{i}: {latency}"
+            );
+            // Каждые 72 с окно не сообщает о показе 10 с, декодер продолжает работать.
+            if (i / 60) % 72 < 10 {
+                hidden = true;
+                continue;
+            }
+            if std::mem::take(&mut hidden) {
+                resumed += 1;
+            }
+            c.video_shown(phone, due);
+            let delay = c.video_delay_ns().unwrap() + (phone - elapsed) as i64;
+            assert!((39_000_000..=67_000_000).contains(&delay), "{i}: {delay}");
+        }
+        assert_eq!(resumed, 50);
+    }
+
+    #[test]
+    fn first_frame_after_long_pause_uses_fresh_delay() {
+        let c = AvClock::new();
+        c.set_audio_active(true);
+        for i in 0..299 {
+            let phone = i * 16_666_667;
+            let at = c.origin + Duration::from_nanos(phone + 240_000_000);
+            c.video_ready(phone, at);
+        }
+        // После паузы в потоке от старого окна замеров не осталось ни одного кадра.
+        let at = c.origin + Duration::from_millis(20_040);
+        let due = c.video_ready(20_000_000_000, at).unwrap_or(at);
+        assert_eq!(due - at, Duration::from_millis(5));
     }
 
     #[test]
