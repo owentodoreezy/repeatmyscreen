@@ -1033,6 +1033,46 @@ mod tests {
     }
 
     #[test]
+    fn half_hour_with_device_drift() {
+        let mut sim = Sim::new(48_000);
+        sim.drift_ppm = -150.0;
+        sim.timing.video_delay_ns = Some(sim.offset + 90_000_000);
+        let mut worst = 0.0_f64;
+        for second in 1..=1800 {
+            sim.run(1.0);
+            let st = sim.p.stats();
+            assert!(sim.p.active() && st.decoded > 0);
+            assert_eq!(
+                (st.missing, st.late, st.jumps),
+                (0, 0, 0),
+                "{second}: {st:?}"
+            );
+            if second >= 60 {
+                worst = worst.max(st.error_ms.abs());
+                assert!(st.error_ms.abs() < 0.05, "{second}: {st:?}");
+            }
+            // Не накапливаем полчаса стереозвука в памяти теста.
+            sim.out.clear();
+        }
+        eprintln!("Наибольшая ошибка после прогрева за 30 минут – {worst:.6} мс");
+    }
+
+    #[test]
+    fn manual_half_second_offsets_and_output_rates() {
+        for (rate, shift) in [(44_100, -500), (48_000, 500), (96_000, -500)] {
+            let mut sim = Sim::new(rate);
+            sim.timing.video_delay_ns = Some(sim.offset + 600_000_000);
+            sim.timing.user_offset_ns = shift * 1_000_000;
+            sim.run(4.0);
+            let expected = (600 + shift) * 1_000_000;
+            assert!(sim.check_alignment(2.0, expected) < 0.15, "{rate}, {shift}");
+            let st = sim.p.stats();
+            assert!((st.delay_ms - 123_000.0 - expected as f64 / 1e6).abs() < 0.01);
+            assert_eq!((st.late, st.jumps, st.missing), (0, 0, 0));
+        }
+    }
+
+    #[test]
     fn initial_silence_does_not_accumulate_packets() {
         let mut p = player(48_000);
         p.start(1);
