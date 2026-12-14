@@ -406,7 +406,6 @@ pub struct Player {
     target_gain: f32,
     stats: PlayerStats,
     rendered: u64,
-    window: Vec<f32>,
 }
 
 impl Player {
@@ -426,7 +425,6 @@ impl Player {
             target_gain: 1.0,
             stats: PlayerStats::default(),
             rendered: 0,
-            window: vec![0.0; 2 * TAPS],
         }
     }
 
@@ -702,11 +700,11 @@ impl Player {
             let i = pos.floor() as u64;
             s.fill_to(i + HALF_TAPS as u64, &mut self.stats);
             let from = (i + 1 - HALF_TAPS as u64 - s.pcm_start) as usize * 2;
-            for (k, w) in self.window.iter_mut().enumerate() {
-                *w = s.pcm[from + k];
-            }
-            self.kernel
-                .interpolate(&self.window, 2, pos - i as f64, &mut lr);
+            // Обычно все отсчёты соседние. Собирать окно нужно только на стыке
+            // двух частей кольцевого буфера, когда фильтр пересекает его конец.
+            let mut scratch = [0.0; 2 * TAPS];
+            let window = stereo_window(&s.pcm, from, &mut scratch);
+            self.kernel.interpolate(window, 2, pos - i as f64, &mut lr);
             self.gain += (self.target_gain - self.gain) * 0.002;
             let g = self.gain * s.fade as f32;
             match oc {
@@ -758,6 +756,25 @@ impl Player {
             );
         }
     }
+}
+
+fn stereo_window<'a>(
+    pcm: &'a VecDeque<f32>,
+    from: usize,
+    scratch: &'a mut [f32; 2 * TAPS],
+) -> &'a [f32] {
+    let (a, b) = pcm.as_slices();
+    if from >= a.len() {
+        let start = from - a.len();
+        return &b[start..start + 2 * TAPS];
+    }
+    let tail = &a[from..];
+    if tail.len() >= 2 * TAPS {
+        return &tail[..2 * TAPS];
+    }
+    scratch[..tail.len()].copy_from_slice(tail);
+    scratch[tail.len()..].copy_from_slice(&b[..2 * TAPS - tail.len()]);
+    scratch
 }
 
 #[cfg(test)]
@@ -1030,6 +1047,21 @@ mod tests {
         assert!(st.error_ms.abs() < 1.0, "{st:?}");
         assert!(sim.check_alignment(80.0, 210_000_000) < 0.15);
         assert_smooth(&sim.out, before, 48_000);
+    }
+
+    #[test]
+    fn stereo_window_matches_indexing_across_wrap() {
+        let mut pcm = VecDeque::from_iter((0..256).map(|i| i as f32));
+        pcm.drain(..128);
+        pcm.extend((256..384).map(|i| i as f32));
+        assert!(!pcm.as_slices().1.is_empty());
+        let mut scratch = [0.0; 2 * TAPS];
+        for from in 0..=pcm.len() - 2 * TAPS {
+            let window = stereo_window(&pcm, from, &mut scratch);
+            for (i, &x) in window.iter().enumerate() {
+                assert_eq!(x, pcm[from + i]);
+            }
+        }
     }
 
     #[test]
