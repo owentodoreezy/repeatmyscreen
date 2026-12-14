@@ -261,6 +261,31 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "объявляет две тестовые службы в локальной сети Windows"]
+    fn reregister_after_pin_changes() {
+        let advertiser = WindowsDnsSdAdvertiser::new().unwrap();
+        let id = discovery::DeviceIdentity::generate();
+        let name = format!("RMS-test-{}", std::process::id());
+        for index in 0..20 {
+            let pin = if index % 2 == 0 {
+                discovery::PinMode::OnscreenPin
+            } else {
+                discovery::PinMode::None
+            };
+            // Те же TXT и порядок снятия, но без появления приёмника на чужих телефонах.
+            let mut video = ServiceInfo::airplay(&id, &name, 7000, pin);
+            let mut audio = ServiceInfo::raop(&id, &name, 7000, pin);
+            video.service_type = "_rmsvideo._tcp";
+            audio.service_type = "_rmsaudio._tcp";
+            let services = [
+                advertiser.register(&video).unwrap(),
+                advertiser.register(&audio).unwrap(),
+            ];
+            drop(services);
+        }
+    }
+
+    #[test]
     fn callbacks_release_both_copies_and_original() {
         FREED.with(|n| n.set(0));
         // SAFETY: создаём настоящий экземпляр и две независимые копии, без регистрации
