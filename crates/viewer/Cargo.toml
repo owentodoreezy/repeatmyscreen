@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 description = "Окно повтора экрана: NV12 → RGB на видеокарте (wgpu), окно winit"
 
+[features]
+frame-timing = []
+
 [dependencies]
 rtsp = { path = "../rtsp" }
 stream = { path = "../stream" }

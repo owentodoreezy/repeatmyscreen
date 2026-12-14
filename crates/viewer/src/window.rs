@@ -450,6 +450,13 @@ impl ViewerApp {
         w.gpu.queue.submit(extra.into_iter().chain([enc.finish()]));
         w.window.pre_present_notify();
         w.gpu.queue.present(texture);
+        #[cfg(feature = "frame-timing")]
+        if let Some(ts) = w.unshown.filter(|_| video) {
+            // Оба процесса на одном ПК. Это возврат из present, до развёртки монитора.
+            if let Ok(t) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+                eprintln!("present {ts} {}", t.as_nanos());
+            }
+        }
         if let (true, Some(ts), Some(clock)) = (video, w.unshown.take(), &self.options.clock) {
             clock.video_shown(
                 stream::clock::video_ts_to_ns(ts),

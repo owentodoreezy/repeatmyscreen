@@ -316,6 +316,7 @@ fn run() -> Result<(), String> {
     };
 
     let mut enc = stream::VideoDecryptor::new(&key, conn_id);
+    let measure = std::env::var_os("RMS_FRAME_TIMING").is_some();
     let step = Duration::from_secs_f64(1.0 / fps);
     let start = Instant::now();
     let mut sent = 0u32;
@@ -325,9 +326,13 @@ fn run() -> Result<(), String> {
             if ty == 0 {
                 enc.decrypt(&mut payload);
             }
-            video
-                .write_all(&packet(ty, sub, &payload, clock.ntp(Instant::now())))
-                .map_err(|e| e.to_string())?;
+            let ts = clock.ntp(Instant::now());
+            let bytes = packet(ty, sub, &payload, ts);
+            let sent_at = (measure && ty == 0).then(std::time::SystemTime::now);
+            video.write_all(&bytes).map_err(|e| e.to_string())?;
+            if let Some(t) = sent_at.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()) {
+                eprintln!("send {ts} {}", t.as_nanos());
+            }
             if matches!(chunk, PhoneChunk::Frame { .. }) {
                 sent += 1;
                 let due = start + step * sent;
