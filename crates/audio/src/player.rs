@@ -520,6 +520,10 @@ impl Player {
         }
         if data.is_empty() {
             // Тишина: на время прихода не смотрим, опоздавшую не считаем.
+            if s.pos.is_none() && s.arrivals.percentile.is_none() {
+                // До первого звука render ещё не знает задержку и не чистит историю.
+                s.forget_before(ext.saturating_sub(HISTORY));
+            }
             if ext >= s.next_decode || s.pos.is_none() {
                 s.frames.entry(ext).or_insert(data);
             }
@@ -1026,6 +1030,26 @@ mod tests {
         assert!(st.error_ms.abs() < 1.0, "{st:?}");
         assert!(sim.check_alignment(80.0, 210_000_000) < 0.15);
         assert_smooth(&sim.out, before, 48_000);
+    }
+
+    #[test]
+    fn initial_silence_does_not_accumulate_packets() {
+        let mut p = player(48_000);
+        p.start(1);
+        p.sync(1, RTP0, PHONE0 as u64);
+        let mut buf = [0.0; 960];
+        for i in 0..6_000 {
+            let now = PHONE0 + i64::from(i) * FRAME_NS;
+            p.packet(1, RTP0.wrapping_add(i * 480), Vec::new(), now);
+            p.render(&mut buf, now, Timing::default());
+        }
+        let s = p.stream.as_ref().unwrap();
+        assert!(
+            s.frames.len() as u64 <= HISTORY / FRAME + 1,
+            "{}",
+            s.frames.len()
+        );
+        assert_eq!(s.pos, None);
     }
 
     #[test]
