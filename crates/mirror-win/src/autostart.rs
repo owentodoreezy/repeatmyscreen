@@ -9,11 +9,15 @@ use windows::Win32::System::Registry::{
 
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 
+fn string_buffer(bytes: u32) -> Vec<u16> {
+    vec![0u16; (bytes as usize).div_ceil(2)]
+}
+
 /// Строка автозапуска для `name`, если она есть.
 pub fn command(name: &str) -> Option<String> {
     let (key, value) = (HSTRING::from(RUN), HSTRING::from(name));
     let mut size = 0u32;
-    // Сначала узнаём размер, потом читаем.
+    // SAFETY: обе строки с завершающим нулём живы. Без буфера API пишет только размер.
     let r = unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,
@@ -28,7 +32,8 @@ pub fn command(name: &str) -> Option<String> {
     if r != ERROR_SUCCESS || size < 2 {
         return None;
     }
-    let mut buf = vec![0u16; size as usize / 2];
+    let mut buf = string_buffer(size);
+    // SAFETY: буфер вмещает size байт даже при нечётной длине, строки ещё живы.
     let r = unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,
@@ -53,6 +58,7 @@ pub fn set(name: &str, command: Option<&str>) -> Result<(), String> {
     let r = match command {
         Some(cmd) => {
             let data: Vec<u16> = cmd.encode_utf16().chain([0]).collect();
+            // SAFETY: строки и данные неизменны до возврата, длина REG_SZ в байтах с нулём.
             unsafe {
                 RegSetKeyValueW(
                     HKEY_CURRENT_USER,
@@ -64,6 +70,7 @@ pub fn set(name: &str, command: Option<&str>) -> Result<(), String> {
                 )
             }
         }
+        // SAFETY: оба указателя на строки с завершающим нулём живы до возврата.
         None => match unsafe {
             RegDeleteKeyValueW(
                 HKEY_CURRENT_USER,
@@ -79,5 +86,18 @@ pub fn set(name: &str, command: Option<&str>) -> Result<(), String> {
         Ok(())
     } else {
         Err(windows::core::Error::from(r.to_hresult()).message())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn registry_buffer_covers_reported_byte_count() {
+        for size in 2..=17 {
+            let buf = string_buffer(size);
+            assert!(std::mem::size_of_val(buf.as_slice()) >= size as usize);
+        }
     }
 }

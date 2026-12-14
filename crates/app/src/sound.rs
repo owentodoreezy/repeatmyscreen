@@ -11,7 +11,7 @@
 
 use std::path::PathBuf;
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use audio::{Player, Timing};
@@ -69,19 +69,21 @@ type Opener = Box<dyn Fn(Arc<Shared>, ErrorReporter) -> Result<Box<dyn Output>, 
 
 /// Как сообщить потоку вывода об ошибке устройства.
 #[derive(Clone)]
-pub struct ErrorReporter(#[cfg_attr(not(windows), allow(dead_code))] mpsc::Sender<Cmd>);
+pub struct ErrorReporter(#[cfg_attr(not(windows), allow(dead_code))] Weak<mpsc::Sender<Cmd>>);
 
 #[cfg_attr(not(windows), allow(dead_code))]
 impl ErrorReporter {
     pub fn report(&self, what: String) {
-        let _ = self.0.send(Cmd::Failed(what));
+        if let Some(tx) = self.0.upgrade() {
+            let _ = tx.send(Cmd::Failed(what));
+        }
     }
 }
 
 /// Приёмник звука для сервера.
 pub struct Sound {
     shared: Arc<Shared>,
-    cmd: Mutex<mpsc::Sender<Cmd>>,
+    cmd: Arc<mpsc::Sender<Cmd>>,
 }
 
 impl Sound {
@@ -97,16 +99,15 @@ impl Sound {
             dump: Mutex::new(None),
         });
         let (tx, rx) = mpsc::channel();
-        let errors = ErrorReporter(tx.clone());
+        // Устройство и поток вывода не должны сами удерживать канал открытым.
+        let tx = Arc::new(tx);
+        let errors = ErrorReporter(Arc::downgrade(&tx));
         let s = shared.clone();
         std::thread::Builder::new()
             .name("audio-output".into())
             .spawn(move || output_thread(s, rx, errors, opener, dump_dir))
             .expect("поток вывода звука");
-        Arc::new(Self {
-            shared,
-            cmd: Mutex::new(tx),
-        })
+        Arc::new(Self { shared, cmd: tx })
     }
 }
 
@@ -115,11 +116,7 @@ impl AudioSink for Sound {
         tracing::info!(stream, "звук: {} начат", format.name());
         self.shared.player().start(stream);
         self.shared.clock.set_audio_active(true);
-        let _ = self
-            .cmd
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .send(Cmd::Open);
+        let _ = self.cmd.send(Cmd::Open);
     }
     fn packet(&self, stream: u64, p: AudioPacket) {
         let arrived = self.shared.clock.local_ns(p.arrived);
@@ -443,6 +440,25 @@ mod null {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn output_thread_exits_when_owner_is_dropped() {
+        // Замыкание живёт ровно столько же, сколько поток вывода.
+        let (tx, rx) = mpsc::channel::<()>();
+        let sound = Sound::spawn_with(
+            Arc::new(AvClock::new()),
+            None,
+            Box::new(move |shared, errors| {
+                let _keep = &tx;
+                null::open(shared, errors)
+            }),
+        );
+        drop(sound);
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(2)),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        );
+    }
 
     /// Вывод открывается с началом звука и закрывается после тишины; WAV пишется.
     #[test]
