@@ -98,7 +98,8 @@ impl MfDecoder {
             DecoderMode::Hardware => true,
             DecoderMode::Auto => !HARDWARE_BROKEN.load(Ordering::Relaxed),
         };
-        // SAFETY: обычные вызовы COM/Media Foundation с проверкой результатов.
+        // SAFETY: COM и MF инициализированы в init, интерфейсы живут до конца
+        // вызовов, а устройство и менеджер остаются в декодере до удаления MFT.
         unsafe {
             let transform: IMFTransform =
                 CoCreateInstance(&CLSID_MSH264DecoderMFT, None, CLSCTX_INPROC_SERVER)
@@ -169,7 +170,8 @@ impl MfDecoder {
 
     /// Выбирает выход NV12 и запоминает его размеры.
     fn negotiate_output(&mut self) -> Result<(), String> {
-        // SAFETY: вызовы методов IMFTransform/IMFMediaType с проверкой результатов.
+        // SAFETY: transform принадлежит декодеру, тип выхода удерживается
+        // до конца SetOutputType. Ошибки COM проверяем до чтения результатов.
         unsafe {
             let mut i = 0;
             let ty = loop {
@@ -269,6 +271,7 @@ impl MfDecoder {
             let res = unsafe { self.transform.ProcessOutput(0, &mut db, &mut status) };
             // SAFETY: каждое поле забирается ровно один раз.
             let sample = unsafe { ManuallyDrop::take(&mut db[0].pSample) };
+            // SAFETY: события принадлежат вызывающему, pEvents больше не читается.
             drop(unsafe { ManuallyDrop::take(&mut db[0].pEvents) });
             match res {
                 Ok(()) => {
@@ -453,6 +456,7 @@ impl Decoder for MfDecoder {
 }
 
 /// Устройство D3D11 для аппаратного декодирования.
+/// SAFETY: transform и его атрибуты должны быть получены в текущем потоке COM.
 unsafe fn setup_d3d(
     transform: &IMFTransform,
     attrs: &IMFAttributes,
