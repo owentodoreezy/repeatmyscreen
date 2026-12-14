@@ -481,10 +481,10 @@ fn run(args: Args) -> Result<(), String> {
 
     // Второй запуск просит показать окно.
     #[cfg(windows)]
-    {
+    let _show_listener = {
         let notify = viewer::window::notifier(event_loop.create_proxy());
-        mirror_win::instance::listen_show(APP, move || notify(viewer::UiEvent::ShowWindow));
-    }
+        mirror_win::instance::listen_show(APP, move || notify(viewer::UiEvent::ShowWindow))
+    };
     // Значок в трее: создаётся в главном потоке, где крутится цикл событий окна.
     #[cfg(windows)]
     let tray = {
