@@ -155,7 +155,7 @@ dependencies = [
 
 [[package]]
 name = "app"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "audio",
  "cpal",
@@ -253,7 +253,7 @@ checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
 
 [[package]]
 name = "audio"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "thiserror 2.0.21",
  "tracing",
@@ -804,7 +804,7 @@ dependencies = [
 
 [[package]]
 name = "discovery"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "ed25519-dalek",
  "hex",
@@ -1047,7 +1047,7 @@ dependencies = [
 
 [[package]]
 name = "fairplay"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "cc",
  "thiserror 2.0.21",
@@ -1055,7 +1055,7 @@ dependencies = [
 
 [[package]]
 name = "fakephone"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "fairplay",
  "plist",
@@ -1591,7 +1591,7 @@ dependencies = [
 
 [[package]]
 name = "h264info"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "stream",
 ]
@@ -1689,7 +1689,7 @@ dependencies = [
 
 [[package]]
 name = "icons"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "ico",
  "resvg",
@@ -2089,7 +2089,7 @@ dependencies = [
 
 [[package]]
 name = "mirror-win"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "discovery",
  "stream",
@@ -2714,7 +2714,7 @@ dependencies = [
 
 [[package]]
 name = "pairing"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -3199,7 +3199,7 @@ checksum = "6c20b6793b5c2fa6553b250154b78d6d0db37e72700ae35fad9387a46f487c97"
 
 [[package]]
 name = "rtsp"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "aes",
  "discovery",
@@ -3614,7 +3614,7 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
 name = "stream"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "aes",
  "ctr",
@@ -4150,7 +4150,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "viewer"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "bytemuck",
  "egui",
