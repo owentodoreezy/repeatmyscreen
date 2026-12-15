@@ -1,0 +1,85 @@
+# Fuzz-цели: `cargo +nightly fuzz run <цель>` из корня репозитория.
+# Отдельное рабочее пространство: в обычную сборку и CI не входит.
+[package]
+name = "repeatmyscreen-fuzz"
+version = "0.0.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+audio = { path = "../crates/audio" }
+discovery = { path = "../crates/discovery", default-features = false }
+fairplay = { path = "../crates/fairplay" }
+pairing = { path = "../crates/pairing" }
+rtsp = { path = "../crates/rtsp" }
+stream = { path = "../crates/stream" }
+ed25519-dalek = "3"
+plist = "1"
+tokio = { version = "1", features = ["rt", "net", "sync"] }
+
+[workspace]
+members = ["."]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "rtsp_session"
+path = "fuzz_targets/rtsp_session.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "plist_body"
+path = "fuzz_targets/plist_body.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "video_packets"
+path = "fuzz_targets/video_packets.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "h264"
+path = "fuzz_targets/h264.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "eld_audio"
+path = "fuzz_targets/eld_audio.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pairing"
+path = "fuzz_targets/pairing.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "srp_pin"
+path = "fuzz_targets/srp_pin.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fairplay"
+path = "fuzz_targets/fairplay.rs"
+test = false
+doc = false
+bench = false
