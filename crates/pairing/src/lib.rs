@@ -20,6 +20,7 @@ pub mod pin;
 use aes::cipher::{KeyIvInit, StreamCipher};
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use rand::rngs::OsRng;
+use rand::RngCore;
 use sha2::{Digest, Sha512};
 use x25519_dalek::{PublicKey, StaticSecret};
 
@@ -174,7 +175,9 @@ impl PairSession {
             return Err(PairingError::BadPeerKey);
         }
 
-        let our_secret = StaticSecret::random_from_rng(OsRng);
+        let mut seed = [0u8; KEY_LEN];
+        OsRng.fill_bytes(&mut seed);
+        let our_secret = StaticSecret::from(seed);
         let our_x = PublicKey::from(&our_secret);
         let shared = our_secret.diffie_hellman(&theirs_x).to_bytes();
 
@@ -238,8 +241,8 @@ mod tests {
     impl Phone {
         fn new() -> Self {
             Self {
-                ed: SigningKey::generate(&mut OsRng),
-                x_secret: StaticSecret::random_from_rng(OsRng),
+                ed: SigningKey::from_bytes(&rand::random()),
+                x_secret: StaticSecret::from(rand::random::<[u8; 32]>()),
             }
         }
         fn x_pub(&self) -> PublicKey {
@@ -278,7 +281,7 @@ mod tests {
     }
 
     fn receiver() -> (PairSession, VerifyingKey) {
-        let key = SigningKey::generate(&mut OsRng);
+        let key = SigningKey::from_bytes(&rand::random());
         let vk = key.verifying_key();
         (PairSession::new(key), vk)
     }
@@ -321,7 +324,7 @@ mod tests {
         let (mut rx, vk) = receiver();
         let phone = Phone::new();
         let impostor = Phone {
-            ed: SigningKey::generate(&mut OsRng),
+            ed: SigningKey::from_bytes(&rand::random()),
             x_secret: phone.x_secret.clone(),
         };
         rx.pair_setup(&[0; 32]).unwrap();

@@ -8,12 +8,12 @@ edition = "2021"
 license = "GPL-3.0-or-later"
 
 [workspace.dependencies]
-ed25519-dalek = { version = "2", features = ["rand_core"] }
+ed25519-dalek = "3"
 rand = "0.8"
 hex = "0.4"
 thiserror = "2"
 tracing = "0.1"
-x25519-dalek = { version = "2", features = ["static_secrets"] }
+x25519-dalek = { version = "3", features = ["static_secrets"] }
 sha2 = "0.10"
 aes = "0.8"
 ctr = "0.9"

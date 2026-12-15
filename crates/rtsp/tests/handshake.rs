@@ -9,7 +9,6 @@ use aes::cipher::StreamCipher;
 use discovery::DeviceIdentity;
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use plist::Value;
-use rand::rngs::OsRng;
 use rtsp::{bind, serve, MediaEvent, Receiver, ReceiverConfig, ServerConfig};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -202,7 +201,7 @@ async fn phone_reaches_setup() {
     assert_eq!(disp.get("maxFPS").unwrap().as_unsigned_integer(), Some(60));
 
     // 3. pair-setup: в ответ постоянный ключ Ed25519 приёмника.
-    let phone_ed = SigningKey::generate(&mut OsRng);
+    let phone_ed = SigningKey::from_bytes(&rand::random());
     let r = c
         .send(
             "POST",
@@ -216,7 +215,7 @@ async fn phone_reaches_setup() {
     assert_eq!(receiver_ed, id.verifying_key());
 
     // 4. pair-verify, шаг 1.
-    let phone_x = StaticSecret::random_from_rng(OsRng);
+    let phone_x = StaticSecret::from(rand::random::<[u8; 32]>());
     let phone_x_pub = PublicKey::from(&phone_x);
     let mut body = vec![1, 0, 0, 0];
     body.extend_from_slice(phone_x_pub.as_bytes());
@@ -631,8 +630,8 @@ async fn forged_pair_verify_closes_connection() {
     let (port, _id, _stop, _events) = start(None).await;
     let mut c = connect(port).await;
     c.send("POST", "/pair-setup", None, &[0; 32]).await;
-    let phone_x = PublicKey::from(&StaticSecret::random_from_rng(OsRng));
-    let phone_ed = SigningKey::generate(&mut OsRng);
+    let phone_x = PublicKey::from(&StaticSecret::from(rand::random::<[u8; 32]>()));
+    let phone_ed = SigningKey::from_bytes(&rand::random());
     let body = [
         &[1u8, 0, 0, 0][..],
         phone_x.as_bytes(),
@@ -947,7 +946,7 @@ async fn audio_reaches_sink() {
 /// pair-verify (оба шага) ключом `phone_ed`: статус и длина ответа шага 1,
 /// статус шага 2 (`None` – шаг 2 не отправлялся).
 async fn pair_verify(c: &mut Client, phone_ed: &SigningKey) -> (u16, usize, Option<u16>) {
-    let phone_x = StaticSecret::random_from_rng(OsRng);
+    let phone_x = StaticSecret::from(rand::random::<[u8; 32]>());
     let phone_x_pub = PublicKey::from(&phone_x);
     let body = [
         &[1u8, 0, 0, 0][..],
@@ -1062,7 +1061,7 @@ async fn pin_pairing_end_to_end() {
         ServerConfig::default(),
     )
     .await;
-    let phone_ed = SigningKey::generate(&mut OsRng);
+    let phone_ed = SigningKey::from_bytes(&rand::random());
     let ctype = Some("application/x-apple-binary-plist");
 
     // Без кода: ни pair-setup, ни pair-verify, ни SETUP.
@@ -1173,7 +1172,7 @@ async fn pin_pairing_end_to_end() {
         &bplist(Value::Dictionary(d)),
     )
     .await;
-    let other = SigningKey::generate(&mut OsRng);
+    let other = SigningKey::from_bytes(&rand::random());
     assert_eq!(pair_verify(&mut c, &other).await.0, 403);
 
     // Запомненный телефон в новом соединении – без кода.
@@ -1231,7 +1230,7 @@ async fn silent_phone_is_dropped() {
 #[tokio::test]
 async fn trusted_key_in_pair_setup_does_not_open_verify_for_others() {
     let access = Arc::new(rtsp::Access::new(true, None, Box::new(|_, _| {})));
-    let trusted = SigningKey::generate(&mut OsRng);
+    let trusted = SigningKey::from_bytes(&rand::random());
     access.trust(trusted.verifying_key().to_bytes());
     let (port, _id, _stop, _events) = start_full(
         ReceiverConfig {
@@ -1252,7 +1251,7 @@ async fn trusted_key_in_pair_setup_does_not_open_verify_for_others() {
         )
         .await;
     assert_eq!(r.status, 200, "pair-setup с ключом доверенного телефона");
-    let attacker = SigningKey::generate(&mut OsRng);
+    let attacker = SigningKey::from_bytes(&rand::random());
     let (status, len, _) = pair_verify(&mut c, &attacker).await;
     assert!(
         status != 200 || len != 96,
@@ -1436,7 +1435,7 @@ async fn one_code_pairs_one_phone() {
     let mut first = connect(port).await;
     let (r, k) = pin_steps(&mut first, "phone-a", &pin).await;
     assert_eq!(r.status, 200);
-    let phone_a = SigningKey::generate(&mut OsRng);
+    let phone_a = SigningKey::from_bytes(&rand::random());
     let (key, iv) = pairing::pin::exchange_cipher(&k);
     let (epk, tag) = pairing::pin::seal(&key, &iv, phone_a.verifying_key().as_bytes());
     let mut d = plist::Dictionary::new();

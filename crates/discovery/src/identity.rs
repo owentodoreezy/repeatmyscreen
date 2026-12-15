@@ -52,9 +52,11 @@ impl DeviceIdentity {
         // Локально администрируемый (бит 1) unicast-адрес (бит 0 сброшен):
         // такой не совпадёт с MAC реальной сетевой карты.
         hw_addr[0] = (hw_addr[0] | 0x02) & !0x01;
+        let mut seed = [0u8; 32];
+        OsRng.fill_bytes(&mut seed);
         Self {
             hw_addr,
-            signing_key: SigningKey::generate(&mut OsRng),
+            signing_key: SigningKey::from_bytes(&seed),
         }
     }
 
@@ -192,6 +194,23 @@ mod tests {
             DeviceIdentity::load_or_create(dir.path()),
             Err(IdentityError::Corrupt(_))
         ));
+    }
+
+    /// Сохранённое зерно даёт тот же открытый ключ при любой версии
+    /// ed25519-dalek: иначе сопряжённые телефоны перестанут узнавать ПК.
+    /// Вектор 1 из RFC 8032, раздел 7.1.
+    #[test]
+    fn seed_gives_rfc8032_public_key() {
+        let seed: [u8; 32] =
+            hex::decode("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")
+                .unwrap()
+                .try_into()
+                .unwrap();
+        let id = DeviceIdentity::from_parts([2, 0, 0, 0, 0, 1], seed);
+        assert_eq!(
+            id.public_key_hex(),
+            "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
+        );
     }
 
     #[test]
