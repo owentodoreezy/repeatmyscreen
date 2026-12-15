@@ -16,6 +16,8 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 pub const HEADER_LEN: usize = 128;
 /// Предел как в UxPlay: больше – значит поток испорчен.
 pub const MAX_PAYLOAD: usize = 32 * 1024 * 1024;
+/// Сколько выделять заранее: обычный кадр iPhone – десятки килобайт, ключевой – до ~1 МБ.
+const PREALLOC: usize = 1 << 20;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PacketKind {
@@ -110,13 +112,16 @@ pub async fn read_packet<R: AsyncRead + Unpin>(
         got += n;
     }
     let header = PacketHeader::parse(raw)?;
-    let mut payload = vec![0u8; header.payload_size];
-    r.read_exact(&mut payload)
-        .await
-        .map_err(|e| match e.kind() {
-            std::io::ErrorKind::UnexpectedEof => PacketError::Truncated,
-            _ => PacketError::Io(e),
-        })?;
+    // Память – по мере прихода данных, а не сразу по размеру из заголовка:
+    // иначе 16 байт заголовка занимали бы до 32 МиБ.
+    let mut payload = Vec::with_capacity(header.payload_size.min(PREALLOC));
+    (&mut *r)
+        .take(header.payload_size as u64)
+        .read_to_end(&mut payload)
+        .await?;
+    if payload.len() < header.payload_size {
+        return Err(PacketError::Truncated);
+    }
     Ok(Some((header, payload)))
 }
 
@@ -206,6 +211,13 @@ mod tests {
         ));
         assert!(matches!(
             read_packet(&mut &data[..50]).await,
+            Err(PacketError::Truncated)
+        ));
+        // Заголовок обещает предельный размер, данных – 5 байт.
+        let mut data = header(MAX_PAYLOAD as u32, 0, 0).to_vec();
+        data.extend_from_slice(b"short");
+        assert!(matches!(
+            read_packet(&mut &data[..]).await,
             Err(PacketError::Truncated)
         ));
     }
