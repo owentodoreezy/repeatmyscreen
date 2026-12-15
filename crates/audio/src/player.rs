@@ -75,6 +75,12 @@ const PREROLL_FRAMES: u64 = 3;
 const REPORT_EVERY_SECS: u64 = 30;
 /// Сколько уже сыгранных кадров держать: если звук надо сдвинуть назад, их играют снова.
 const HISTORY: u64 = 2 * SOURCE_RATE as u64;
+/// Больше кадров не храним никогда: история, запас вперёд и немного сверху. Без
+/// этого, пока звуковая карта не играет, кадры копились бы без конца.
+const MAX_FRAMES: u64 = (HISTORY + MAX_AHEAD) / FRAME + 4;
+/// Времён прихода за окно не больше этого (обычно ~2 800 за 30 с): поток пакетов
+/// сверх нормы не раздувает историю и сортировку.
+const MAX_ARRIVALS: usize = 8192;
 
 /// Декодер кадров. Выдаёт `FRAME_LEN` стереосэмплов (2 канала вперемешку).
 pub trait FrameDecoder: Send {
@@ -184,10 +190,11 @@ struct Arrivals {
 impl Arrivals {
     fn add(&mut self, at: i64, delay: i64) {
         self.recent.push_back((at, delay));
-        while self
-            .recent
-            .front()
-            .is_some_and(|&(t, _)| t < at - ARRIVAL_WINDOW_NS)
+        while self.recent.len() > MAX_ARRIVALS
+            || self
+                .recent
+                .front()
+                .is_some_and(|&(t, _)| t < at - ARRIVAL_WINDOW_NS)
         {
             self.recent.pop_front();
         }
@@ -375,6 +382,14 @@ impl Stream {
         self.forget_before(self.next_decode.saturating_sub(HISTORY));
     }
 
+    /// Кладёт кадр; сверх [`MAX_FRAMES`] выбрасываются самые старые.
+    fn store(&mut self, ext: u64, data: Vec<u8>) {
+        self.frames.entry(ext).or_insert(data);
+        while self.frames.len() as u64 > MAX_FRAMES {
+            self.frames.pop_first();
+        }
+    }
+
     fn forget_before(&mut self, ext: u64) {
         while let Some((&k, _)) = self.frames.first_key_value() {
             if k >= ext {
@@ -523,7 +538,7 @@ impl Player {
                 s.forget_before(ext.saturating_sub(HISTORY));
             }
             if ext >= s.next_decode || s.pos.is_none() {
-                s.frames.entry(ext).or_insert(data);
+                s.store(ext, data);
             }
             return;
         }
@@ -539,7 +554,7 @@ impl Player {
                 return;
             }
         }
-        s.frames.entry(ext).or_insert(data);
+        s.store(ext, data);
     }
 
     pub fn sync(&mut self, id: u64, rtp: u32, phone_ns: u64) {
@@ -1122,6 +1137,32 @@ mod tests {
             s.frames.len()
         );
         assert_eq!(s.pos, None);
+    }
+
+    #[test]
+    fn packets_without_sound_card_do_not_pile_up() {
+        // Звуковая карта не открылась – render не вызывается, а телефон шлёт звук
+        // 10 минут, в том числе пачками (много пакетов за одно и то же время).
+        let mut p = player(48_000);
+        p.start(1);
+        p.sync(1, RTP0, PHONE0 as u64);
+        for i in 0..55_000u32 {
+            let now = PHONE0 + i64::from(i / 4) * FRAME_NS;
+            p.packet(1, RTP0.wrapping_add(i * 480), vec![0x8c; 200], now);
+        }
+        let s = p.stream.as_ref().unwrap();
+        assert!(s.frames.len() as u64 <= MAX_FRAMES, "{}", s.frames.len());
+        assert!(
+            s.arrivals.recent.len() <= MAX_ARRIVALS,
+            "{}",
+            s.arrivals.recent.len()
+        );
+        // Остались самые свежие кадры.
+        let last = s.frames.last_key_value().map(|(&k, _)| k).unwrap();
+        assert_eq!(
+            last - s.frames.first_key_value().unwrap().0,
+            (MAX_FRAMES - 1) * FRAME
+        );
     }
 
     #[test]

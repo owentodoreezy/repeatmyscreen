@@ -26,7 +26,7 @@ const REOPEN_DELAY: Duration = Duration::from_millis(500);
 pub struct Shared {
     player: Mutex<Player>,
     clock: Arc<AvClock>,
-    dump: Mutex<Option<mpsc::Sender<Vec<f32>>>>,
+    dump: Mutex<Option<mpsc::SyncSender<Vec<f32>>>>,
 }
 
 impl Shared {
@@ -43,7 +43,8 @@ impl Shared {
             .unwrap_or_else(|p| p.into_inner())
             .render(out, playback, timing);
         if let Some(tx) = self.dump.lock().unwrap_or_else(|p| p.into_inner()).as_ref() {
-            let _ = tx.send(out.to_vec());
+            // Диск не успевает – буфер теряется в файле, а не копится в памяти.
+            let _ = tx.try_send(out.to_vec());
         }
     }
 
@@ -205,7 +206,11 @@ fn output_thread(
 }
 
 /// Файл WAV (16 бит) в отдельном потоке; закрывается, когда закрыт канал.
-fn start_wav(dir: &std::path::Path, rate: u32, channels: usize) -> Option<mpsc::Sender<Vec<f32>>> {
+fn start_wav(
+    dir: &std::path::Path,
+    rate: u32,
+    channels: usize,
+) -> Option<mpsc::SyncSender<Vec<f32>>> {
     use std::io::{Seek, SeekFrom, Write};
     if let Err(e) = std::fs::create_dir_all(dir) {
         tracing::error!(dir = %dir.display(), "звук: папка для WAV не создана – {e}");
@@ -224,7 +229,8 @@ fn start_wav(dir: &std::path::Path, rate: u32, channels: usize) -> Option<mpsc::
         }
     };
     tracing::info!(path = %path.display(), "звук: пишу сыгранное в WAV");
-    let (tx, rx) = mpsc::channel::<Vec<f32>>();
+    // Около 5 с звука при буферах карты по 10 мс.
+    let (tx, rx) = mpsc::sync_channel::<Vec<f32>>(512);
     std::thread::spawn(move || {
         let mut w = std::io::BufWriter::new(file);
         let header = |data_len: u32| {
