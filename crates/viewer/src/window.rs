@@ -365,6 +365,11 @@ impl ViewerApp {
             tracing::info!("окно: картинка {}×{}", frame.width, frame.height);
             fit_window(&w.window, (frame.width, frame.height));
         }
+        #[cfg(feature = "frame-timing")]
+        if let Ok(t) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+            // Окно забрало кадр из слота и загрузило в видеокарту.
+            eprintln!("stage upload {} {}", frame.ntp_timestamp, t.as_nanos());
+        }
         w.unshown = (frame.ntp_timestamp != 0).then_some(frame.ntp_timestamp);
         w.window.request_redraw();
     }
