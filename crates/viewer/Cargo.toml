@@ -3,6 +3,7 @@ name = "viewer"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish = false
 description = "Окно повтора экрана: NV12 → RGB на видеокарте (wgpu), окно winit"
 
 [features]
@@ -19,4 +20,4 @@ bytemuck = { version = "1", features = ["derive"] }
 egui = { version = "0.38", features = ["default_fonts"] }
 egui-wgpu = { version = "0.38", default-features = false }
 egui-winit = { version = "0.38", default-features = false, features = ["clipboard", "x11", "wayland"] }
-resvg = "0.45"
+resvg = { version = "0.45", default-features = false }

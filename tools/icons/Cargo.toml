@@ -7,5 +7,5 @@ publish = false
 description = "Рисует значки .ico из SVG в assets/ (запускать после правки SVG)"
 
 [dependencies]
-resvg = "0.45"
+resvg = { version = "0.45", default-features = false }
 ico = "0.4"
