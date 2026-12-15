@@ -231,7 +231,8 @@ pub fn open(
 
 /// Случайный четырёхзначный код.
 pub fn random_pin() -> String {
-    format!("{:04}", rand::rngs::OsRng.next_u32() % 10_000)
+    use rand::Rng;
+    format!("{:04}", rand::rngs::OsRng.gen_range(0..10_000u32))
 }
 
 /// Итог шага 3.

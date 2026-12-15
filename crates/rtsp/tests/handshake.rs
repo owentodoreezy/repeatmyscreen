@@ -1040,16 +1040,19 @@ async fn pin_pairing_end_to_end() {
     let rotations = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let raised = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let (r2, w2) = (rotations.clone(), raised.clone());
-    let access = Arc::new(rtsp::Access::new(
-        true,
-        None,
-        Box::new(move |p, raise| {
-            let n = if raise { &w2 } else { &r2 };
-            if p.is_some() {
-                n.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            }
-        }),
-    ));
+    let access = Arc::new(
+        rtsp::Access::new(
+            true,
+            None,
+            Box::new(move |p, raise| {
+                let n = if raise { &w2 } else { &r2 };
+                if p.is_some() {
+                    n.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+            }),
+        )
+        .with_lockout(Duration::from_millis(300)),
+    );
     let rotated = || rotations.load(std::sync::atomic::Ordering::Relaxed);
     let (port, id, _stop, _events) = start_full(
         ReceiverConfig {
@@ -1099,7 +1102,12 @@ async fn pin_pairing_end_to_end() {
             "после {attempt} ошибок"
         );
     }
-    assert_eq!(raised.load(std::sync::atomic::Ordering::Relaxed), 3);
+    // Окно вперёд – один раз, а не на каждую просьбу кода.
+    assert_eq!(raised.load(std::sync::atomic::Ordering::Relaxed), 1);
+    // После трёх неверных кодов попытки на паузе – даже с верным кодом.
+    let mut c = connect(port).await;
+    assert_eq!(pin_step1(&mut c, "AA:BB:CC:DD:EE:FF").await, 470);
+    tokio::time::sleep(Duration::from_millis(400)).await;
 
     // Верный код. Как iPhone: код запрошен в одном соединении, введён в другом.
     let mut c = connect(port).await;
@@ -1263,4 +1271,145 @@ async fn trusted_key_in_pair_setup_does_not_open_verify_for_others() {
         .await;
     assert_eq!(r.status, 200);
     assert_eq!(pair_verify(&mut c, &trusted).await, (200, 96, Some(200)));
+}
+
+/// Шаг 1 сопряжения по коду: статус ответа (200 – приёмник готов проверить код).
+async fn pin_step1(c: &mut Client, user: &str) -> u16 {
+    let mut d = plist::Dictionary::new();
+    d.insert("method".into(), "pin".into());
+    d.insert("user".into(), user.into());
+    c.send(
+        "POST",
+        "/pair-setup-pin",
+        Some("application/x-apple-binary-plist"),
+        &bplist(Value::Dictionary(d)),
+    )
+    .await
+    .status
+}
+
+/// Перебор кода: после серии неверных кодов попытки на паузе, сколько бы
+/// новых соединений ни открывалось. Иначе четыре цифры перебираются за минуты:
+/// шанс каждой попытки 1 из 10 000, смена кода его не уменьшает.
+#[tokio::test]
+async fn pin_guessing_is_throttled_across_connections() {
+    let access = Arc::new(rtsp::Access::new(true, None, Box::new(|_, _| {})));
+    let (port, _id, _stop, _events) = start_full(
+        ReceiverConfig {
+            access: access.clone(),
+            ..Default::default()
+        },
+        ServerConfig::default(),
+    )
+    .await;
+    let started = std::time::Instant::now();
+    let mut checked = 0;
+    for _ in 0..20 {
+        let mut c = connect(port).await;
+        c.send("POST", "/pair-pin-start", None, &[]).await;
+        let pin = access.current_code().expect("код на экране");
+        let wrong = format!("{:04}", (pin.parse::<u32>().unwrap() + 1) % 10_000);
+        if pin_step1(&mut c, "attacker").await != 200 {
+            continue;
+        }
+        drop(c);
+        let mut c = connect(port).await;
+        let (r, _) = pin_steps(&mut c, "attacker", &wrong).await;
+        assert_eq!(r.status, 470);
+        checked += 1;
+    }
+    let per_sec = 20.0 / started.elapsed().as_secs_f64();
+    eprintln!("проверено кодов: {checked} из 20, {per_sec:.0} попыток/с");
+    assert!(checked <= 3, "проверено {checked} неверных кодов подряд");
+}
+
+/// Параллельные попытки: шаг 1 и 2 в десяти соединениях сразу. Проверяется
+/// не больше трёх кодов: код меняется один раз, а не после каждой тройки.
+#[tokio::test]
+async fn parallel_pin_guesses_are_limited() {
+    let rotations = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let r2 = rotations.clone();
+    let access = Arc::new(rtsp::Access::new(
+        true,
+        None,
+        Box::new(move |p, raise| {
+            if p.is_some() && !raise {
+                r2.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+        }),
+    ));
+    let (port, _id, _stop, _events) = start_full(
+        ReceiverConfig {
+            access: access.clone(),
+            ..Default::default()
+        },
+        ServerConfig::default(),
+    )
+    .await;
+    let pin = access.current_code().unwrap();
+    let wrong = format!("{:04}", (pin.parse::<u32>().unwrap() + 1) % 10_000);
+    let mut tasks = Vec::new();
+    for i in 0..10 {
+        let wrong = wrong.clone();
+        tasks.push(tokio::spawn(async move {
+            let mut c = connect(port).await;
+            pin_steps_status(&mut c, &format!("attacker{i}"), &wrong).await
+        }));
+    }
+    for t in tasks {
+        let status = t.await.unwrap();
+        assert!(matches!(status, None | Some(470)), "{status:?}");
+    }
+    let rotated = rotations.load(std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(
+        rotated, 1,
+        "код менялся {rotated} раз: проверено больше трёх кодов"
+    );
+}
+
+/// Как [`pin_steps`], но без паники, если шаг 1 отклонён: `None` – шаг 1 не
+/// прошёл, иначе статус шага 2 (470 – код проверен и неверен или отклонён).
+async fn pin_steps_status(c: &mut Client, user: &str, pin: &str) -> Option<u16> {
+    use pairing::pin::{m1, session_key, x, BigUint, Group};
+    let mut d = plist::Dictionary::new();
+    d.insert("method".into(), "pin".into());
+    d.insert("user".into(), user.into());
+    let ctype = Some("application/x-apple-binary-plist");
+    let r = c
+        .send(
+            "POST",
+            "/pair-setup-pin",
+            ctype,
+            &bplist(Value::Dictionary(d)),
+        )
+        .await;
+    if r.status != 200 {
+        return None;
+    }
+    let v = Value::from_reader(Cursor::new(&r.body)).unwrap();
+    let d = v.as_dictionary().unwrap();
+    let big_b = BigUint::from_bytes_be(d.get("pk").unwrap().as_data().unwrap());
+    let salt = d.get("salt").unwrap().as_data().unwrap().to_vec();
+    let g = Group::rfc5054_2048();
+    let a = BigUint::from_bytes_be(&[0x5a; 32]);
+    let big_a = g.g().modpow(&a, g.n());
+    let x = x(&salt, user.as_bytes(), pin.as_bytes());
+    let u = g.u(&big_a, &big_b);
+    let kv = (g.k() * g.g().modpow(&x, g.n())) % g.n();
+    let s = ((&big_b + g.n() - kv) % g.n()).modpow(&(&a + &u * &x), g.n());
+    let k = session_key(&s);
+    let proof = m1(&g, user.as_bytes(), &salt, &big_a, &big_b, &k);
+    let mut d = plist::Dictionary::new();
+    d.insert("pk".into(), Value::Data(big_a.to_bytes_be()));
+    d.insert("proof".into(), Value::Data(proof.to_vec()));
+    Some(
+        c.send(
+            "POST",
+            "/pair-setup-pin",
+            ctype,
+            &bplist(Value::Dictionary(d)),
+        )
+        .await
+        .status,
+    )
 }

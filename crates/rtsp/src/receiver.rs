@@ -13,7 +13,7 @@ use plist::{Dictionary, Value};
 
 use tokio::sync::broadcast;
 
-use crate::access::Access;
+use crate::access::{Access, Ticket};
 use crate::audio::{self, AudioChannel, AudioFormat, SharedAudioSink};
 use crate::media::{self, MediaEvent, UdpPort, VideoChannel};
 use crate::message::{Request, Response};
@@ -94,10 +94,8 @@ pub struct Session {
     audio: Option<AudioChannel>,
     /// Имя телефона из первого SETUP.
     phone_name: Option<String>,
-    /// Код, показанный на экране по `/pair-pin-start`.
-    pin: Option<String>,
-    /// Сопряжение по коду в процессе.
-    pin_server: Option<PinServer>,
+    /// Сопряжение по коду в процессе и разрешение на проверку кода.
+    pin_server: Option<(PinServer, Ticket)>,
 }
 
 impl Session {
@@ -334,7 +332,6 @@ impl Receiver {
         let access = &self.config.access;
         let fail = |s: &mut Session, why: String| {
             tracing::warn!(peer = %s.peer, "сопряжение по коду: {why}");
-            s.pin = None;
             s.pin_server = None;
             Reply::from(auth_failure())
         };
@@ -350,22 +347,28 @@ impl Receiver {
                 return fail(s, format!("способ «{method}» вместо «pin»"));
             }
             // iPhone просит код (/pair-pin-start) в одном соединении, а вводит
-            // его часто уже в новом: код берём общий, а не этого соединения.
-            let Some(pin) = s.pin.clone().or_else(|| access.current_code()) else {
-                return fail(s, "вход по коду выключен".into());
+            // его часто уже в новом: код общий, тот, что сейчас на экране.
+            let ticket = match access.ticket() {
+                Ok(t) => t,
+                Err(e) => return fail(s, e.to_string()),
             };
             tracing::info!(peer = %s.peer, user, "сопряжение по коду: шаг 1");
-            let srv = PinServer::new(user, &pin);
+            let srv = PinServer::new(user, &ticket.code);
             let mut res = Dictionary::new();
             res.insert("pk".into(), Value::Data(srv.public_key()));
             res.insert("salt".into(), Value::Data(srv.salt().to_vec()));
-            s.pin_server = Some(srv);
+            s.pin_server = Some((srv, ticket));
             return Response::ok().body(BPLIST, to_bplist(res)).into();
         }
         if let (Some(a), Some(proof)) = (data("pk"), data("proof")) {
-            let Some(srv) = s.pin_server.as_mut() else {
+            let Some((srv, ticket)) = s.pin_server.as_mut() else {
                 return fail(s, "шаг 2 до шага 1".into());
             };
+            // Попытка тратится до проверки: так параллельные соединения не
+            // проверят больше кодов, чем положено.
+            if let Err(e) = access.begin_attempt(ticket) {
+                return fail(s, e.to_string());
+            }
             return match srv.verify(a, proof) {
                 Ok(m2) => {
                     tracing::info!(peer = %s.peer, "сопряжение по коду: код верный");
@@ -374,13 +377,13 @@ impl Receiver {
                     Response::ok().body(BPLIST, to_bplist(res)).into()
                 }
                 Err(e) => {
-                    access.code_rejected();
+                    access.code_rejected(ticket);
                     fail(s, e.to_string())
                 }
             };
         }
         if let (Some(epk), Some(tag)) = (data("epk"), data("authTag")) {
-            let Some(srv) = s.pin_server.as_mut() else {
+            let Some((srv, _)) = s.pin_server.as_mut() else {
                 return fail(s, "шаг 3 до шага 1".into());
             };
             let ours = self.identity.verifying_key().to_bytes();
@@ -391,7 +394,6 @@ impl Receiver {
                     tag: our_tag,
                 }) => {
                     tracing::info!(peer = %s.peer, "сопряжение по коду: телефон сопряжён и запомнен");
-                    s.pin = None;
                     s.pin_server = None;
                     access.code_used();
                     access.trust(theirs);
@@ -459,7 +461,6 @@ impl Service for Receiver {
             video: None,
             audio: None,
             phone_name: None,
-            pin: None,
             pin_server: None,
         }
     }
@@ -760,7 +761,7 @@ impl Receiver {
                 .into(),
             ("POST", "/pair-pin-start") => {
                 tracing::info!(peer = %s.peer, "телефон просит код – он на экране ПК");
-                s.pin = Some(self.config.access.code_for_phone());
+                self.config.access.code_for_phone();
                 s.pin_server = None;
                 Response::ok().into()
             }
