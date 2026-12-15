@@ -79,7 +79,7 @@ enum DecoderChoice {
     Software,
 }
 
-const USAGE: &str =
+const USAGE_RU: &str =
     "repeatmyscreen [--name ИМЯ] [--decoder auto|hardware|software] [--fullscreen] [--on-top]\n\
           [--hidden] [--no-window] [--no-audio] [--low-latency] [--mdns windows|mdns-sd]\n\
           [--capture] [--dump-video] [--dump-audio]\n\
@@ -95,6 +95,30 @@ const USAGE: &str =
   --capture     записывать RTSP-сессии в папку captures рядом с данными программы\n\
   --dump-video  сохранять видео в файлы .h264 туда же (смотреть в VLC или ffplay)\n\
   --dump-audio  сохранять сыгранный звук в файлы .wav туда же";
+
+const USAGE_EN: &str =
+    "repeatmyscreen [--name NAME] [--decoder auto|hardware|software] [--fullscreen] [--on-top]\n\
+          [--hidden] [--no-window] [--no-audio] [--low-latency] [--mdns windows|mdns-sd]\n\
+          [--capture] [--dump-video] [--dump-audio]\n\
+  --name        PC name in Screen Mirroring for this run (usually changed in the window)\n\
+  --decoder     video decoder: auto (graphics card if possible), hardware, software\n\
+  --fullscreen  open the window in full screen (F11 toggles)\n\
+  --on-top      keep the window on top (T toggles)\n\
+  --hidden      don't show the window at startup, wait in the tray\n\
+  --no-window   no window: receive only (for testing)\n\
+  --no-audio    no sound\n\
+  --low-latency show frames as soon as they arrive, not by timestamps: faster\n\
+                picture, but sound may drift from it on an uneven Wi-Fi\n\
+  --capture     record RTSP sessions to the captures folder next to the app data\n\
+  --dump-video  save video to .h264 files in the same place (open in VLC or ffplay)\n\
+  --dump-audio  save played sound to .wav files in the same place";
+
+fn usage(lang: Lang) -> &'static str {
+    match lang {
+        Lang::Ru => USAGE_RU,
+        Lang::En => USAGE_EN,
+    }
+}
 
 fn parse_args(
     lang: impl Fn() -> Lang,
@@ -145,8 +169,11 @@ fn parse_args(
                     other => return Err(lang().unknown_decoder(other)),
                 }
             }
-            "-h" | "--help" => return Err(USAGE.to_owned()),
-            other => return Err(format!("{}\n{USAGE}", lang().unknown_arg(other))),
+            "-h" | "--help" => return Err(usage(lang()).to_owned()),
+            other => {
+                let lang = lang();
+                return Err(format!("{}\n{}", lang.unknown_arg(other), usage(lang)));
+            }
         }
     }
     Ok(args)
@@ -469,6 +496,13 @@ fn run(args: Args, mut cfg: config::Config) -> Result<(), Failure> {
     let system_lang = config::system_language();
     let fallback = cfg.language.resolve(system_lang).texts().pc.to_owned();
     cfg.name = viewer::home::clean_name(&cfg.name, MAX_NAME_BYTES).unwrap_or(fallback);
+    // Файл пишем сразу: иначе при следующем запуске новая установка
+    // выглядела бы как обновление с версии, где файла ещё не было.
+    if !config::path(&dir).exists() {
+        if let Err(e) = config::save(&dir, &cfg) {
+            tracing::warn!("настройки не сохранены: {e}");
+        }
+    }
     // Ключи командной строки – только на этот запуск, в файл не пишутся.
     let name = args
         .name
@@ -913,6 +947,27 @@ mod tests {
 
     fn parse(v: &[&str]) -> Result<Args, String> {
         parse_args(|| Lang::Ru, v.iter().map(|s| s.to_string()))
+    }
+
+    #[test]
+    fn help_follows_language() {
+        let cyrillic = |t: &str| t.chars().any(|c| ('\u{400}'..='\u{52f}').contains(&c));
+        let help = |lang| parse_args(move || lang, ["--help".to_owned()].into_iter()).err();
+        assert!(cyrillic(&help(Lang::Ru).unwrap()));
+        assert!(!cyrillic(&help(Lang::En).unwrap()));
+        let bad = parse_args(|| Lang::En, ["--bad".to_owned()].into_iter())
+            .err()
+            .unwrap();
+        assert!(bad.starts_with("Unknown argument “--bad”\n"));
+        assert!(!cyrillic(&bad));
+        // Ключи в обеих справках одни и те же.
+        let keys = |t: &str| -> Vec<String> {
+            t.split_whitespace()
+                .filter(|w| w.starts_with("--"))
+                .map(|w| w.trim_matches(|c| c == '[' || c == ']').to_owned())
+                .collect()
+        };
+        assert_eq!(keys(USAGE_RU), keys(USAGE_EN));
     }
 
     #[test]

@@ -109,7 +109,7 @@ impl Lang {
     pub fn connecting(self, title: &str) -> String {
         match self {
             Self::Ru => format!("Подключается «{title}»…"),
-            Self::En => format!("Connecting to {title}…"),
+            Self::En => format!("{title} is connecting…"),
         }
     }
 

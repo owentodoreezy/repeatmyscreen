@@ -7,12 +7,31 @@ use serde::{Deserialize, Serialize};
 use viewer::i18n::Language;
 
 // Сериализация остаётся в приложении, чтобы viewer не зависел от serde.
-#[derive(Serialize, Deserialize)]
-#[serde(remote = "Language", rename_all = "lowercase")]
-enum LanguageDef {
-    Auto,
-    Ru,
-    En,
+mod language {
+    use serde::{Deserialize, Deserializer, Serializer};
+    use viewer::i18n::Language;
+
+    pub fn serialize<S: Serializer>(lang: &Language, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(match lang {
+            Language::Auto => "auto",
+            Language::Ru => "ru",
+            Language::En => "en",
+        })
+    }
+
+    // Незнакомое значение не должно сбрасывать остальные настройки.
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Language, D::Error> {
+        let text = String::deserialize(d)?;
+        Ok(match text.trim().to_ascii_lowercase().as_str() {
+            "ru" => Language::Ru,
+            "en" => Language::En,
+            "auto" => Language::Auto,
+            _ => {
+                tracing::warn!("неизвестный язык «{text}» в настройках, беру «auto»");
+                Language::Auto
+            }
+        })
+    }
 }
 
 #[cfg(windows)]
@@ -26,7 +45,7 @@ pub fn system_language() -> viewer::i18n::Lang {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
-    #[serde(with = "LanguageDef")]
+    #[serde(with = "language")]
     pub language: Language,
     /// Имя ПК в «Повторе экрана».
     #[serde(default)]
@@ -62,6 +81,18 @@ pub fn path(dir: &Path) -> PathBuf {
     dir.join("config.toml")
 }
 
+/// Настройки для папки без `config.toml`. Версии до 1.1.0 не записывали файл,
+/// пока в окне ничего не меняли, и всегда называли ПК «Мой ПК». Если ключи
+/// устройства уже есть, это обновление: имя остаётся прежним, чтобы ПК не
+/// сменил название в «Повторе экрана».
+fn missing(dir: &Path) -> Config {
+    let mut cfg = Config::default();
+    if dir.join(discovery::identity::IDENTITY_FILE).exists() {
+        cfg.name = viewer::i18n::RU.pc.into();
+    }
+    cfg
+}
+
 /// Читает настройки; файла нет или он испорчен – настройки по умолчанию.
 pub fn load(dir: &Path) -> Config {
     let path = path(dir);
@@ -81,7 +112,7 @@ pub fn load(dir: &Path) -> Config {
                 Config::default()
             }
         },
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Config::default(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => missing(dir),
         Err(e) => {
             tracing::warn!("настройки в {} не прочитаны: {e}", path.display());
             Config::default()
@@ -143,9 +174,37 @@ mod tests {
             std::fs::write(path(&dir), format!("language = \"{lang}\"")).unwrap();
             assert_eq!(load(&dir).name, name);
         }
+        // Незнакомый язык не сбрасывает остальные настройки.
+        std::fs::write(
+            path(&dir),
+            "language = \"de\"\nname = \"Зал\"\npin = true\n",
+        )
+        .unwrap();
+        let c = load(&dir);
+        assert_eq!(c.language, Language::Auto);
+        assert_eq!(c.name, "Зал");
+        assert!(c.pin);
         // Испорченный файл – настройки по умолчанию.
         std::fs::write(path(&dir), "name = ").unwrap();
         assert_eq!(load(&dir), Config::default());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn update_without_config_keeps_old_name() {
+        let dir = std::env::temp_dir().join(format!(
+            "repeatmyscreen-config-upgrade-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // Новая установка: имя по языку системы.
+        assert_eq!(load(&dir), Config::default());
+        // Ключи устройства от прежней версии, файла настроек нет.
+        std::fs::write(dir.join(discovery::identity::IDENTITY_FILE), b"").unwrap();
+        let c = load(&dir);
+        assert_eq!(c.name, "Мой ПК");
+        assert_eq!(c.language, Language::Auto);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
