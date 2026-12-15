@@ -18,6 +18,7 @@ pub use num_bigint::BigUint;
 use rand::RngCore;
 use sha1::Sha1;
 use sha2::{Digest, Sha512};
+use subtle::ConstantTimeEq;
 
 use crate::KEY_LEN;
 
@@ -314,12 +315,9 @@ impl PinServer {
         let s = (&a * self.v.modpow(&u, &g.n)).modpow(&self.b, &g.n);
         let k = session_key(&s);
         let expected = m1(g, &self.user, &self.salt, &a, &self.big_b, &k);
-        // Сравнение без раннего выхода.
-        let diff = expected
-            .iter()
-            .zip(proof)
-            .fold(0u8, |acc, (x, y)| acc | (x ^ y));
-        if diff != 0 {
+        // Сравнение за постоянное время: по времени ответа не понять, сколько
+        // байт доказательства совпало.
+        if !bool::from(expected.as_slice().ct_eq(proof)) {
             return Err(PinError::WrongPin);
         }
         self.key = Some(k);

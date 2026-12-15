@@ -1413,3 +1413,55 @@ async fn pin_steps_status(c: &mut Client, user: &str, pin: &str) -> Option<u16> 
         .status,
     )
 }
+
+/// Гонка двух телефонов с одним кодом: оба начали сопряжение, первый
+/// закончил – код сменился, и второй с тем же кодом уже не проходит.
+#[tokio::test]
+async fn one_code_pairs_one_phone() {
+    let access = Arc::new(rtsp::Access::new(true, None, Box::new(|_, _| {})));
+    let (port, _id, _stop, _events) = start_full(
+        ReceiverConfig {
+            access: access.clone(),
+            ..Default::default()
+        },
+        ServerConfig::default(),
+    )
+    .await;
+    let pin = access.current_code().unwrap();
+    let ctype = Some("application/x-apple-binary-plist");
+    // Второй телефон получил разрешение на проверку того же кода.
+    let mut second = connect(port).await;
+    assert_eq!(pin_step1(&mut second, "phone-b").await, 200);
+
+    let mut first = connect(port).await;
+    let (r, k) = pin_steps(&mut first, "phone-a", &pin).await;
+    assert_eq!(r.status, 200);
+    let phone_a = SigningKey::generate(&mut OsRng);
+    let (key, iv) = pairing::pin::exchange_cipher(&k);
+    let (epk, tag) = pairing::pin::seal(&key, &iv, phone_a.verifying_key().as_bytes());
+    let mut d = plist::Dictionary::new();
+    d.insert("epk".into(), Value::Data(epk.to_vec()));
+    d.insert("authTag".into(), Value::Data(tag.to_vec()));
+    let r = first
+        .send(
+            "POST",
+            "/pair-setup-pin",
+            ctype,
+            &bplist(Value::Dictionary(d)),
+        )
+        .await;
+    assert_eq!(r.status, 200);
+    assert_ne!(access.current_code().unwrap(), pin, "код использован");
+
+    // Второй с тем же кодом (новое соединение – шаг 1 уже с новым кодом).
+    assert_eq!(
+        pin_steps_status(&mut second, "phone-b", &pin).await,
+        Some(470)
+    );
+    let mut third = connect(port).await;
+    assert_eq!(
+        pin_steps_status(&mut third, "phone-b", &pin).await,
+        Some(470)
+    );
+    assert_eq!(access.trusted_count(), 1);
+}
