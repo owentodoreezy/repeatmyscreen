@@ -3,6 +3,7 @@ name = "h264info"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish = false
 description = "Проверка файла .h264, сохранённого RepeatMyScreen: кадры, разрешения, ошибки"
 
 [dependencies]

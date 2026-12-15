@@ -3,6 +3,7 @@ name = "mirror-win"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish = false
 
 # На других ОС крейт пустой: всё нужное только Windows.
 [target.'cfg(windows)'.dependencies]

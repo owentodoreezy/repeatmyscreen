@@ -3,6 +3,7 @@ name = "rtsp"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish = false
 
 [dependencies]
 discovery = { path = "../discovery", default-features = false }

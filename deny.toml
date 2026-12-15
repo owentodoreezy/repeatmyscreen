@@ -1,0 +1,53 @@
+# Проверка зависимостей: `cargo deny check`.
+# Уязвимости и брошенные крейты (база RustSec), лицензии, источники.
+
+[graph]
+# Программа выходит для Windows; Linux – для разработки и проверок.
+targets = ["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu"]
+
+[advisories]
+version = 2
+yanked = "deny"
+ignore = [
+    # Только Linux: рамки окна под Wayland (winit → sctk-adwaita). В сборку
+    # для Windows не входит и разбирает лишь шрифт рамки, не данные из сети.
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser не поддерживается, замены пока нет" },
+]
+
+[licenses]
+version = 2
+confidence-threshold = 0.9
+# Всё совместимо с GPL-3.0-or-later (лицензия программы). Где у крейта
+# выбор лицензий (`A OR B`), берётся одна из этих.
+allow = [
+    "GPL-3.0-or-later",
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unlicense",
+    "BSL-1.0",
+    "MPL-2.0",
+    "0BSD",
+    "Unicode-3.0",
+]
+
+[[licenses.exceptions]]
+# Шрифты интерфейса egui (Ubuntu Light, Hack, значки). Это данные, а не
+# код; OFL-1.1 и Ubuntu Font Licence – свободные шрифтовые лицензии.
+crate = "epaint_default_fonts"
+allow = ["OFL-1.1", "Ubuntu-font-1.0"]
+
+[bans]
+# Дубликаты версий (windows-sys и т. п.) приходят из wgpu/winit; их не
+# убрать без обновления самих библиотек – только предупреждение.
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
