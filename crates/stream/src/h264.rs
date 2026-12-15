@@ -370,7 +370,8 @@ pub fn parse_sps(sps: &[u8]) -> Result<SpsInfo, H264Error> {
             }
         }
     }
-    let log2_max_frame_num = r.ue()? + 4;
+    // ue() бывает до u32::MAX: +4 без проверки переполнялось (нашёл fuzz).
+    let log2_max_frame_num = r.ue()?.saturating_add(4);
     if log2_max_frame_num > 16 {
         return Err(H264Error::BadSps("log2_max_frame_num"));
     }
@@ -582,6 +583,23 @@ mod tests {
         // x264 без указаний: VUI без описания цвета.
         assert_eq!(info.color, ColorInfo::default());
         assert!(info.color.is_bt709(info.height));
+    }
+
+    #[test]
+    fn huge_log2_max_frame_num_is_an_error() {
+        // Входы от fuzz: log2_max_frame_num_minus4 = 2³²−1 переполнял сложение.
+        for sps in [
+            &[
+                0x67, 0, 0, 0, 0, 0, 0, 0x80, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+                0xff, 0x15, 0x20, 0xe2, 0x44, 0x81,
+            ][..],
+            &[
+                0x67, 0xff, 0, 0xf0, 0x08, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+                0xff, 0xff, 0xff, 0, 1, 0, 0, 0, 0, 0x44, 0xc9,
+            ],
+        ] {
+            assert!(parse_sps(sps).is_err());
+        }
     }
 
     #[test]
