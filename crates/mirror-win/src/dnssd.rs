@@ -7,8 +7,9 @@
 //!   [`Context`] до конца снятия объявления;
 //! - `Context` живёт в куче и передаётся в обратные вызовы; освобождает его
 //!   обратный вызов `DnsServiceDeRegister`;
-//! - если регистрация не ответила вовремя, `Context` намеренно не
-//!   освобождаем: поздний обратный вызов не должен попасть в освобождённую память.
+//! - если регистрация не ответила вовремя или снятие не началось, `Context`
+//!   намеренно не освобождаем: поздний обратный вызов или запись Windows в
+//!   `pCancel` не должны попасть в освобождённую память.
 
 use std::ffi::c_void;
 use std::sync::mpsc;
@@ -94,8 +95,10 @@ impl Drop for Guard {
             };
             let status = DnsServiceDeRegister(&request, None);
             if status != DNS_REQUEST_PENDING as u32 {
+                // Служба, возможно, ещё объявлена, и Windows держит адрес pCancel
+                // из контекста («до отмены регистрации»). Освободить контекст –
+                // дать ей писать в чужую память; лучше оставить его (сотни байт).
                 tracing::warn!(name = %ctx.name, status, "DnsServiceDeRegister отказал");
-                free_context(self.0);
                 return;
             }
         }
@@ -321,5 +324,80 @@ mod tests {
             deregister_complete(0, ctx.cast(), second);
         }
         assert_eq!(FREED.with(|n| n.get()), 3);
+    }
+
+    /// Пишет ли Windows в `pCancel` после возврата из `DnsServiceRegister`. В 1.0.0
+    /// эта ячейка была переменной на стеке `register`: если запись есть, она
+    /// портила чужой стек при снятии и новом объявлении – как раз при смене
+    /// галочки «код». Тест печатает, что увидел, и проверяет только, что
+    /// ячейка в куче переживает всё это.
+    #[test]
+    #[ignore = "объявляет тестовую службу в локальной сети Windows"]
+    fn cancel_cell_after_register_returns() {
+        const SENTINEL: usize = 0x5a5a_5a5a;
+        let host = HSTRING::from(format!("{}.local", computer_host_name().unwrap()));
+        let read = |c: *const DNS_SERVICE_CANCEL| unsafe { (*c).reserved as usize };
+        let mut changes = Vec::new();
+        for round in 0..10 {
+            let cell = Box::into_raw(Box::new(DNS_SERVICE_CANCEL {
+                reserved: SENTINEL as *mut c_void,
+            }));
+            // SAFETY: как в `register`, но pCancel – отдельная ячейка в куче,
+            // которую тест не освобождает.
+            unsafe {
+                let instance = DnsServiceConstructInstance(
+                    &HSTRING::from(format!(
+                        "RMS-cancel-{}-{round}._rmstest._tcp.local",
+                        std::process::id()
+                    )),
+                    &host,
+                    None,
+                    None,
+                    7000,
+                    0,
+                    0,
+                    0,
+                    std::ptr::null(),
+                    std::ptr::null(),
+                );
+                assert!(!instance.is_null());
+                let (tx, rx) = mpsc::channel();
+                let ctx = Box::into_raw(Box::new(Context {
+                    instance,
+                    cancel: Default::default(),
+                    name: format!("cancel-{round}"),
+                    registered: Mutex::new(Some(tx)),
+                    deregistered: Mutex::new(None),
+                }));
+                let request = DNS_SERVICE_REGISTER_REQUEST {
+                    Version: DNS_QUERY_REQUEST_VERSION1.0,
+                    pServiceInstance: instance,
+                    pRegisterCompletionCallback: Some(register_complete),
+                    pQueryContext: ctx.cast(),
+                    ..Default::default()
+                };
+                let status = DnsServiceRegister(&request, Some(cell));
+                assert_eq!(status, DNS_REQUEST_PENDING as u32);
+                let returned = read(cell);
+                assert_eq!(rx.recv_timeout(REGISTER_TIMEOUT), Ok(0));
+                let after_callback = read(cell);
+                std::thread::sleep(Duration::from_millis(300));
+                let later = read(cell);
+                drop(Guard(ctx)); // DnsServiceDeRegister и ожидание его ответа
+                std::thread::sleep(Duration::from_millis(300));
+                let after_deregister = read(cell);
+                eprintln!(
+                    "круг {round}: после возврата {returned:#x}, после ответа {after_callback:#x}, \
+                     через 0,3 с {later:#x}, после снятия {after_deregister:#x}"
+                );
+                if [after_callback, later, after_deregister] != [returned; 3] {
+                    changes.push(round);
+                }
+            }
+        }
+        eprintln!(
+            "Windows писала в pCancel после возврата из DnsServiceRegister в кругах: {changes:?} \
+             (пусто – не писала, тогда причина вылета 1.0.0 не в этом)"
+        );
     }
 }
