@@ -1216,3 +1216,51 @@ async fn silent_phone_is_dropped() {
     assert!(log.last().is_some_and(|l| l.starts_with("end ")), "{log:?}");
     drop(v);
 }
+
+/// С кодом: ключ доверенного телефона в `/pair-setup` не даёт права пройти
+/// pair-verify чужим ключом. Открытый ключ телефона виден в сети при каждом
+/// подключении, так что знать его может кто угодно.
+#[tokio::test]
+async fn trusted_key_in_pair_setup_does_not_open_verify_for_others() {
+    let access = Arc::new(rtsp::Access::new(true, None, Box::new(|_, _| {})));
+    let trusted = SigningKey::generate(&mut OsRng);
+    access.trust(trusted.verifying_key().to_bytes());
+    let (port, _id, _stop, _events) = start_full(
+        ReceiverConfig {
+            access: access.clone(),
+            ..Default::default()
+        },
+        ServerConfig::default(),
+    )
+    .await;
+
+    let mut c = connect(port).await;
+    let r = c
+        .send(
+            "POST",
+            "/pair-setup",
+            None,
+            trusted.verifying_key().as_bytes(),
+        )
+        .await;
+    assert_eq!(r.status, 200, "pair-setup с ключом доверенного телефона");
+    let attacker = SigningKey::generate(&mut OsRng);
+    let (status, len, _) = pair_verify(&mut c, &attacker).await;
+    assert!(
+        status != 200 || len != 96,
+        "pair-verify чужим ключом после pair-setup доверенным: {status}, {len} байт"
+    );
+
+    // Сам доверенный телефон по-прежнему проходит.
+    let mut c = connect(port).await;
+    let r = c
+        .send(
+            "POST",
+            "/pair-setup",
+            None,
+            trusted.verifying_key().as_bytes(),
+        )
+        .await;
+    assert_eq!(r.status, 200);
+    assert_eq!(pair_verify(&mut c, &trusted).await, (200, 96, Some(200)));
+}

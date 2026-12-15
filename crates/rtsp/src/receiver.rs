@@ -778,7 +778,17 @@ impl Receiver {
                 Response::ok().into()
             }
             ("POST", "/pair-setup") => match s.pairing.pair_setup(&req.body) {
-                Ok(pk) => Response::ok().body(OCTET, pk.to_vec()).into(),
+                Ok(pk) => {
+                    // С кодом сюда доходит только ключ запомненного телефона.
+                    // Он и обязан прийти в pair-verify: иначе ключ, увиденный в
+                    // сети, открыл бы вход любому ключу.
+                    if self.config.access.required() {
+                        if let Ok(k) = <[u8; 32]>::try_from(req.body.as_slice()) {
+                            s.pairing.expect_peer(k);
+                        }
+                    }
+                    Response::ok().body(OCTET, pk.to_vec()).into()
+                }
                 Err(e) => pairing_error("pair-setup", e),
             },
             ("POST", "/pair-verify") => match s.pairing.pair_verify(&req.body) {

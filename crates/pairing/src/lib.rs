@@ -61,7 +61,8 @@ pub struct PairSession {
     theirs_x: Option<PublicKey>,
     theirs_ed: Option<VerifyingKey>,
     secret: Option<[u8; KEY_LEN]>,
-    /// Ключ телефона из сопряжения по коду: pair-verify обязан прийти с ним.
+    /// Ключ телефона, с которым обязан прийти pair-verify: из сопряжения по
+    /// коду или из pair-setup запомненного телефона.
     pin_peer: Option<[u8; KEY_LEN]>,
 }
 
@@ -110,6 +111,12 @@ impl PairSession {
     pub fn pin_paired(&mut self, peer: [u8; KEY_LEN]) {
         self.pin_peer = Some(peer);
         self.state = State::Setup;
+    }
+
+    /// pair-verify примем только с ключом `peer` (pair-setup запомненного
+    /// телефона, когда нужен код).
+    pub fn expect_peer(&mut self, peer: [u8; KEY_LEN]) {
+        self.pin_peer = Some(peer);
     }
 
     /// Телефон уже сопряжён раньше (его ключ в списке): pair-verify без
