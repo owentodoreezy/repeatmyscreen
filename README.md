@@ -14,6 +14,10 @@
 </p>
 
 <p align="center">
+  <b>Русский</b> · <a href="README.en.md">English</a>
+</p>
+
+<p align="center">
   <img src="docs/images/home.png" width="700" alt="Главное окно RepeatMyScreen: белая бабочка и имя компьютера">
 </p>
 
