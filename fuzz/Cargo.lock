@@ -45,7 +45,7 @@ checksum = "3bc62ac97cc33321f50863d514c3bc38a453947a8f9e781137e47c7401020aed"
 
 [[package]]
 name = "audio"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "thiserror",
  "tracing",
@@ -217,7 +217,7 @@ dependencies = [
 
 [[package]]
 name = "discovery"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "ed25519-dalek",
  "hex",
@@ -266,7 +266,7 @@ dependencies = [
 
 [[package]]
 name = "fairplay"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "cc",
  "thiserror",
@@ -451,7 +451,7 @@ checksum = "c08d65885ee38876c4f86fa503fb49d7b507c2b62552df7c70b2fce627e06381"
 
 [[package]]
 name = "pairing"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -599,7 +599,7 @@ dependencies = [
 
 [[package]]
 name = "rtsp"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "discovery",
  "fairplay",
@@ -723,7 +723,7 @@ dependencies = [
 
 [[package]]
 name = "stream"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "aes",
  "ctr",
