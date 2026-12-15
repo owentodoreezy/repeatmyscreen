@@ -4,11 +4,32 @@
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use viewer::i18n::Language;
+
+// Сериализация остаётся в приложении, чтобы viewer не зависел от serde.
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "Language", rename_all = "lowercase")]
+enum LanguageDef {
+    Auto,
+    Ru,
+    En,
+}
+
+#[cfg(windows)]
+pub use mirror_win::ui_language as system_language;
+
+#[cfg(not(windows))]
+pub fn system_language() -> viewer::i18n::Lang {
+    viewer::i18n::Lang::from_env()
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
+    #[serde(with = "LanguageDef")]
+    pub language: Language,
     /// Имя ПК в «Повторе экрана».
+    #[serde(default)]
     pub name: String,
     /// Окно поверх всех окон.
     pub on_top: bool,
@@ -26,7 +47,8 @@ impl Default for Config {
     fn default() -> Self {
         let s = viewer::home::Settings::default();
         Self {
-            name: s.name,
+            language: Language::Auto,
+            name: system_language().texts().pc.into(),
             on_top: s.on_top,
             fullscreen: s.fullscreen,
             close_to_tray: s.close_to_tray,
@@ -44,13 +66,21 @@ pub fn path(dir: &Path) -> PathBuf {
 pub fn load(dir: &Path) -> Config {
     let path = path(dir);
     match std::fs::read_to_string(&path) {
-        Ok(text) => toml::from_str(&text).unwrap_or_else(|e| {
-            tracing::warn!(
-                "настройки в {} не прочитаны, беру по умолчанию: {e}",
-                path.display()
-            );
-            Config::default()
-        }),
+        Ok(text) => match toml::from_str::<Config>(&text) {
+            Ok(mut cfg) => {
+                if cfg.name.is_empty() {
+                    cfg.name = cfg.language.resolve(system_language()).texts().pc.into();
+                }
+                cfg
+            }
+            Err(e) => {
+                tracing::warn!(
+                    "настройки в {} не прочитаны, беру по умолчанию: {e}",
+                    path.display()
+                );
+                Config::default()
+            }
+        },
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Config::default(),
         Err(e) => {
             tracing::warn!("настройки в {} не прочитаны: {e}", path.display());
@@ -81,6 +111,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(load(&dir), Config::default());
         let c = Config {
+            language: Language::En,
             name: "Кухня".into(),
             on_top: true,
             fullscreen: false,
@@ -94,7 +125,24 @@ mod tests {
         std::fs::write(path(&dir), "name = \"Зал\"\nlater = 1\n").unwrap();
         let c = load(&dir);
         assert_eq!(c.name, "Зал");
+        assert_eq!(c.language, Language::Auto);
+        for (key, language) in [
+            ("auto", Language::Auto),
+            ("ru", Language::Ru),
+            ("en", Language::En),
+        ] {
+            let mut updated = c.clone();
+            updated.language = language;
+            save(&dir, &updated).unwrap();
+            let text = std::fs::read_to_string(path(&dir)).unwrap();
+            assert!(text.contains(&format!("language = \"{key}\"")));
+            assert_eq!(load(&dir), updated);
+        }
         assert!(!c.on_top);
+        for (lang, name) in [("ru", "Мой ПК"), ("en", "My PC")] {
+            std::fs::write(path(&dir), format!("language = \"{lang}\"")).unwrap();
+            assert_eq!(load(&dir).name, name);
+        }
         // Испорченный файл – настройки по умолчанию.
         std::fs::write(path(&dir), "name = ").unwrap();
         assert_eq!(load(&dir), Config::default());

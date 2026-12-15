@@ -4,11 +4,14 @@
 //! Рисуется через egui поверх чёрного фона. Пока идёт повтор, вместо экрана –
 //! картинка с телефона.
 
+use crate::i18n::{Lang, Language};
 use egui::{pos2, Align2, Color32, CursorIcon, FontId, Rect, Sense, Stroke, TextureHandle, Vec2};
 
 /// Настройки, которые меняются на главном экране и сохраняются программой.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
+    pub language: Language,
+    pub system_lang: Lang,
     /// Имя ПК в «Повторе экрана».
     pub name: String,
     /// Окно поверх всех окон.
@@ -25,10 +28,18 @@ pub struct Settings {
     pub audio_offset_ms: i64,
 }
 
+impl Settings {
+    pub fn lang(&self) -> Lang {
+        self.language.resolve(self.system_lang)
+    }
+}
 impl Default for Settings {
     fn default() -> Self {
+        let system = Lang::from_env();
         Self {
-            name: "Мой ПК".into(),
+            language: Language::Auto,
+            system_lang: system,
+            name: system.texts().pc.into(),
             on_top: false,
             fullscreen: false,
             close_to_tray: false,
@@ -144,8 +155,8 @@ fn rasterize(tree: &resvg::usvg::Tree, px: u32) -> egui::ColorImage {
 
 pub struct Home {
     pub settings: Settings,
-    /// Строка под именем: например, «Подключается iPhone…».
-    pub status: Option<String>,
+    /// Имя телефона для строки состояния под именем ПК.
+    pub connecting_to: Option<String>,
     /// Код, который телефон просит ввести.
     pub pin: Option<String>,
     features: Features,
@@ -164,7 +175,7 @@ impl Home {
         Self {
             name_draft: settings.name.clone(),
             settings,
-            status: None,
+            connecting_to: None,
             pin: None,
             features,
             max_name_bytes,
@@ -229,7 +240,7 @@ impl Home {
 
         // Код для телефона виден всегда, пока вход по коду включён (кроме
         // времени, пока идёт подключение: там строка состояния).
-        let code = self.pin.clone().filter(|_| self.status.is_none());
+        let code = self.pin.clone().filter(|_| self.connecting_to.is_none());
 
         // Бабочка: по центру, чуть выше середины; с кодом – выше и меньше,
         // чтобы под именем осталось место.
@@ -261,16 +272,16 @@ impl Home {
             ui.painter().text(
                 pos2(center.x, name_y + 68.0),
                 Align2::CENTER_CENTER,
-                "Введите этот код на iPhone",
+                self.settings.lang().texts().code,
                 FontId::proportional(13.0),
                 Color32::from_gray(140),
             );
         }
-        if let Some(status) = &self.status {
+        if let Some(phone) = &self.connecting_to {
             ui.painter().text(
                 pos2(center.x, name_y + 28.0),
                 Align2::CENTER_CENTER,
-                status,
+                self.settings.lang().connecting(phone),
                 FontId::proportional(13.0),
                 Color32::from_gray(140),
             );
@@ -285,7 +296,7 @@ impl Home {
         let resp = ui
             .interact(gear.expand(4.0), egui::Id::unique("gear"), Sense::click())
             .on_hover_cursor(CursorIcon::PointingHand)
-            .on_hover_text("Настройки");
+            .on_hover_text(self.settings.lang().texts().settings);
         let tint = if resp.hovered() {
             Color32::WHITE
         } else {
@@ -342,7 +353,7 @@ impl Home {
         let resp = ui
             .interact(rect.expand(6.0), egui::Id::unique("name"), Sense::click())
             .on_hover_cursor(CursorIcon::PointingHand)
-            .on_hover_text("Щёлкните, чтобы переименовать");
+            .on_hover_text(self.settings.lang().texts().rename);
         let color = if resp.hovered() {
             Color32::WHITE
         } else {
@@ -378,125 +389,19 @@ impl Home {
     }
 
     fn settings_ui(&mut self, ctx: &egui::Context, actions: &mut Vec<Action>) {
-        let features = self.features;
         let modal = egui::Modal::new(egui::Id::unique("settings")).show(ctx, |ui| {
-            ui.set_width(380.0);
-            ui.horizontal(|ui| {
-                ui.heading("Настройки");
-                // Крестик в той же строке, что и заголовок: по центру по высоте,
-                // правым краем вровень с разделителем под ним.
-                let size = Vec2::new(18.0, 28.0);
-                ui.add_space((ui.available_width() - size.x).max(0.0));
-                let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
-                let color = if resp.hovered() {
-                    Color32::WHITE
-                } else {
-                    Color32::from_gray(200)
-                };
-                ui.painter().text(
-                    rect.center(),
-                    egui::Align2::CENTER_CENTER,
-                    "×",
-                    egui::FontId::proportional(32.0),
-                    color,
-                );
-                if resp
-                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .on_hover_text("Закрыть (Esc)")
-                    .clicked()
-                {
-                    self.settings_open = false;
-                }
-            });
-            ui.separator();
-
-            ui.label("Имя в «Повторе экрана»");
-            let resp = ui.add(
-                egui::TextEdit::singleline(&mut self.name_draft)
-                    .char_limit(self.max_name_bytes)
-                    .desired_width(f32::INFINITY),
-            );
-            if resp.lost_focus() {
-                let draft = self.name_draft.clone();
-                if self.rename(&draft) {
-                    actions.push(Action::Changed);
-                } else {
-                    self.name_draft = self.settings.name.clone();
-                }
-            }
-            ui.add_space(4.0);
-
-            let s = &mut self.settings;
-            let mut changed = false;
-            changed |= ui
-                .checkbox(&mut s.on_top, "Окно поверх всех окон")
-                .on_hover_text("Во время повтора – клавиша T")
-                .changed();
-            changed |= ui
-                .checkbox(&mut s.fullscreen, "Повтор сразу на весь экран")
-                .on_hover_text("Во время повтора – F11, выйти – Esc")
-                .changed();
-            if features.autostart {
-                changed |= ui
-                    .checkbox(&mut s.autostart, "Запускать вместе с Windows")
-                    .on_hover_text("Программа запустится свёрнутой в трей")
-                    .changed();
-            }
-            if features.tray {
-                changed |= ui
-                    .checkbox(
-                        &mut s.close_to_tray,
-                        "Крестик окна прячет программу в трей, а не закрывает её",
-                    )
-                    .changed();
-            }
-            let pin = ui
-                .checkbox(&mut s.pin, "Спрашивать код при подключении")
-                .on_hover_text(
-                    "Новый телефон должен ввести код с экрана ПК. Телефон, который уже \
-                     ввёл код, дальше подключается без него",
-                );
-            changed |= pin.changed();
-            if s.pin
-                && ui
-                    .add(egui::Button::new("Забыть сопряжённые телефоны").small())
-                    .on_hover_text("Каждый телефон снова спросит код")
-                    .clicked()
-            {
-                actions.push(Action::ForgetPhones);
-            }
-            if features.audio {
-                ui.add_space(4.0);
-                ui.label("Звук относительно картинки");
-                ui.spacing_mut().slider_width = 270.0;
-                let resp = ui
-                    .add(
-                        egui::Slider::new(
-                            &mut s.audio_offset_ms,
-                            -MAX_AUDIO_OFFSET_MS..=MAX_AUDIO_OFFSET_MS,
-                        )
-                        .step_by(10.0)
-                        .suffix(" мс")
-                        .custom_formatter(|v, _| format!("{v:+.0}")),
-                    )
-                    .on_hover_text("Плюс – звук позже. Во время повтора – клавиши [ и ]");
-                changed |= resp.changed();
-            }
-            if changed {
-                actions.push(Action::Changed);
-            }
-
-            ui.add_space(6.0);
-            ui.separator();
-            ui.horizontal(|ui| {
-                if ui.button("Открыть журнал").clicked() {
-                    actions.push(Action::OpenLog);
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.weak(concat!("RepeatMyScreen ", env!("CARGO_PKG_VERSION")));
-                });
-            });
+            let size = ctx.content_rect().size();
+            ui.set_width(380.0_f32.min(size.x - 36.0));
+            ui.set_max_height(size.y - 32.0);
+            ui.spacing_mut().item_spacing.y = 4.0;
+            egui::ScrollArea::vertical()
+                .max_height(size.y - 32.0)
+                .show(ui, |ui| self.settings_content(ui, actions));
         });
+        // При изменении размера egui центрирует окно по габаритам прошлого кадра.
+        if !ctx.content_rect().contains_rect(modal.response.rect) {
+            ctx.request_repaint();
+        }
         if modal.should_close() {
             self.settings_open = false;
         }
@@ -507,6 +412,128 @@ impl Home {
                 actions.push(Action::Changed);
             }
         }
+    }
+    fn settings_content(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        let features = self.features;
+        let t = self.settings.lang().texts();
+
+        ui.horizontal(|ui| {
+            ui.heading(t.settings);
+            // Крестик в той же строке, что и заголовок: по центру по высоте,
+            // правым краем вровень с разделителем под ним.
+            let size = Vec2::new(18.0, 28.0);
+            ui.add_space((ui.available_width() - size.x).max(0.0));
+            let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
+            let color = if resp.hovered() {
+                Color32::WHITE
+            } else {
+                Color32::from_gray(200)
+            };
+            ui.painter().text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                "×",
+                egui::FontId::proportional(32.0),
+                color,
+            );
+            if resp
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text(t.close)
+                .clicked()
+            {
+                self.settings_open = false;
+            }
+        });
+        ui.separator();
+
+        let mut changed = false;
+        ui.horizontal_wrapped(|ui| {
+            ui.label(t.language);
+            for (choice, label) in [
+                (Language::Auto, t.system),
+                (Language::Ru, "Русский"),
+                (Language::En, "English"),
+            ] {
+                changed |= ui
+                    .selectable_value(&mut self.settings.language, choice, label)
+                    .changed();
+            }
+        });
+        ui.label(t.name);
+        let resp = ui.add(
+            egui::TextEdit::singleline(&mut self.name_draft)
+                .char_limit(self.max_name_bytes)
+                .desired_width(f32::INFINITY),
+        );
+        if resp.lost_focus() {
+            let draft = self.name_draft.clone();
+            if self.rename(&draft) {
+                actions.push(Action::Changed);
+            } else {
+                self.name_draft = self.settings.name.clone();
+            }
+        }
+        ui.add_space(4.0);
+
+        let s = &mut self.settings;
+        changed |= ui
+            .checkbox(&mut s.on_top, t.on_top)
+            .on_hover_text(t.top_hint)
+            .changed();
+        changed |= ui
+            .checkbox(&mut s.fullscreen, t.fullscreen)
+            .on_hover_text(t.fullscreen_hint)
+            .changed();
+        if features.autostart {
+            changed |= ui
+                .checkbox(&mut s.autostart, t.autostart)
+                .on_hover_text(t.autostart_hint)
+                .changed();
+        }
+        if features.tray {
+            changed |= ui.checkbox(&mut s.close_to_tray, t.close_to_tray).changed();
+        }
+        let pin = ui.checkbox(&mut s.pin, t.pin).on_hover_text(t.pin_hint);
+        changed |= pin.changed();
+        if s.pin
+            && ui
+                .add(egui::Button::new(t.forget).small())
+                .on_hover_text(t.forget_hint)
+                .clicked()
+        {
+            actions.push(Action::ForgetPhones);
+        }
+        if features.audio {
+            ui.add_space(4.0);
+            ui.label(t.audio);
+            ui.spacing_mut().slider_width = (ui.available_width() - 88.0).min(270.0);
+            let resp = ui
+                .add(
+                    egui::Slider::new(
+                        &mut s.audio_offset_ms,
+                        -MAX_AUDIO_OFFSET_MS..=MAX_AUDIO_OFFSET_MS,
+                    )
+                    .step_by(10.0)
+                    .suffix(t.ms)
+                    .custom_formatter(|v, _| format!("{v:+.0}")),
+                )
+                .on_hover_text(t.audio_hint);
+            changed |= resp.changed();
+        }
+        if changed {
+            actions.push(Action::Changed);
+        }
+
+        ui.add_space(6.0);
+        ui.separator();
+        ui.horizontal(|ui| {
+            if ui.button(t.log).clicked() {
+                actions.push(Action::OpenLog);
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.weak(concat!("RepeatMyScreen ", env!("CARGO_PKG_VERSION")));
+            });
+        });
     }
 }
 

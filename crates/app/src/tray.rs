@@ -7,7 +7,29 @@ use std::path::PathBuf;
 
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, MouseButton, TrayIcon, TrayIconBuilder, TrayIconEvent};
+use viewer::i18n::Lang;
 use viewer::UiEvent;
+
+pub struct Tray {
+    icon: TrayIcon,
+    show: MenuItem,
+    settings: MenuItem,
+    log: MenuItem,
+    quit: MenuItem,
+}
+
+impl Tray {
+    pub fn update(&self, lang: Lang, name: &str) {
+        let t = lang.texts();
+        self.show.set_text(t.show);
+        self.settings.set_text(t.settings);
+        self.log.set_text(t.log);
+        self.quit.set_text(t.quit);
+        if let Err(e) = self.icon.set_tooltip(Some(lang.tray_tooltip(name))) {
+            tracing::warn!("подсказка значка не обновлена: {e}");
+        }
+    }
+}
 
 /// Номер белой бабочки в ресурсах (repeatmyscreen.rc).
 const TRAY_ICON: u16 = 2;
@@ -22,12 +44,13 @@ pub struct Actions {
 }
 
 /// Создаёт значок. Держать, пока программа работает: удаление убирает его из трея.
-pub fn create(tooltip: &str, actions: Actions) -> Result<TrayIcon, String> {
+pub fn create(lang: Lang, name: &str, actions: Actions) -> Result<Tray, String> {
+    let t = lang.texts();
     let icon = Icon::from_resource(TRAY_ICON, None).map_err(|e| e.to_string())?;
-    let show = MenuItem::new("Показать окно", true, None);
-    let settings = MenuItem::new("Настройки", true, None);
-    let log = MenuItem::new("Открыть журнал", true, None);
-    let quit = MenuItem::new("Выход", true, None);
+    let show = MenuItem::new(t.show, true, None);
+    let settings = MenuItem::new(t.settings, true, None);
+    let log = MenuItem::new(t.log, true, None);
+    let quit = MenuItem::new(t.quit, true, None);
     let menu = Menu::new();
     menu.append_items(&[
         &show,
@@ -39,7 +62,7 @@ pub fn create(tooltip: &str, actions: Actions) -> Result<TrayIcon, String> {
     .map_err(|e| e.to_string())?;
     let tray = TrayIconBuilder::new()
         .with_icon(icon)
-        .with_tooltip(tooltip)
+        .with_tooltip(lang.tray_tooltip(name))
         .with_menu(Box::new(menu))
         .build()
         .map_err(|e| e.to_string())?;
@@ -69,5 +92,11 @@ pub fn create(tooltip: &str, actions: Actions) -> Result<TrayIcon, String> {
             (actions.notify)(UiEvent::ShowWindow);
         }
     }));
-    Ok(tray)
+    Ok(Tray {
+        icon: tray,
+        show,
+        settings,
+        log,
+        quit,
+    })
 }

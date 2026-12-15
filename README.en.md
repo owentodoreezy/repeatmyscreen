@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/home.png" width="700" alt="RepeatMyScreen main window: a white butterfly and the computer name">
+  <img src="docs/images/v1.1.0/en-home.png" width="700" alt="RepeatMyScreen main window: a white butterfly and the computer name">
 </p>
 
 ## What it is
@@ -37,9 +37,6 @@ presentation, record the screen or play games.
 - **Quiet in the background.** Can start with Windows and wait in the tray, using almost no memory there.
 - **Survives Wi-Fi drops.** If the network drops or the address changes, the PC shows up in the list again by itself.
 
-The app interface is in Russian. Below, button names are given in English with the
-Russian label in brackets.
-
 ## Getting started
 
 1. [Download](../../releases/latest) the `RepeatMyScreen-…msi` file from the latest release and install it.
@@ -53,23 +50,28 @@ To stop, close the window or tap "Stop Mirroring" on the iPhone.
 
 ## Connection code
 
-<img src="docs/images/pin.png" width="420" align="right" alt="Code for the iPhone in the app window">
+<img src="docs/images/v1.1.0/en-pin.png" width="420" align="right" alt="Code for the iPhone in the app window">
 
-Turn on "Ask for a code when connecting" («Спрашивать код при подключении») in the
+Turn on "Ask for a code when connecting" in the
 settings, and four digits will always be shown in the window. A new phone asks for them
 on its first connection and connects without a code after that.
 
 After three wrong tries the code changes and new attempts are paused for a while
 (30 seconds at first, up to 15 minutes). The code also changes after each new phone.
-"Forget paired phones" («Забыть сопряжённые телефоны») makes every phone ask for the code again.
+"Forget paired phones" makes every phone ask for the code again.
 
 <br clear="right">
 
 ## Settings
 
-<img src="docs/images/settings.png" width="420" align="right" alt="Settings window">
+<img src="docs/images/v1.1.0/en-settings.png" width="420" align="right" alt="Settings window">
 
-The gear icon in the top right corner:
+Open the gear icon in the top right corner. Under **Language**, choose **System**,
+**Русский** or **English**. System uses Russian if the Windows display language is
+Russian, Ukrainian or Belarusian, and English otherwise. The change takes effect
+immediately and keeps your computer name.
+
+You can also change:
 
 - the computer name shown in Screen Mirroring;
 - keep the window on top;
@@ -105,10 +107,9 @@ In order, from most to least common:
    TCP 7000 and UDP 5353.
 4. **VPN.** A VPN on the PC or on the iPhone often routes traffic away from the home
    network – turn it off for a while.
-5. **Restart.** Turn Wi-Fi off and on on the iPhone. In the tray choose "Exit"
-   («Выход»), then start the app again.
+5. **Restart.** Turn Wi-Fi off and on on the iPhone. In the tray choose "Exit", then start the app again.
 
-Still not working? Open the log (gear icon → "Open log", «Открыть журнал») and
+Still not working? Open the log (gear icon → "Open log") and
 [open an issue](../../issues/new) with it attached.
 
 ## FAQ

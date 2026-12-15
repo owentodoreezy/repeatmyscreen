@@ -21,10 +21,28 @@ mod sound;
 mod tray;
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use viewer::i18n::Lang;
 
 use discovery::txt::DEFAULT_PORT;
 use discovery::{Advertiser, DeviceIdentity, MdnsSdAdvertiser, PinMode, ServiceInfo};
+
+// Обработчик паники может сработать в любом потоке, в том числе
+// во время сохранения настроек. Ему нельзя брать блокировку.
+static RUSSIAN: AtomicBool = AtomicBool::new(false);
+
+fn current_lang() -> Lang {
+    if RUSSIAN.load(Ordering::Relaxed) {
+        Lang::Ru
+    } else {
+        Lang::En
+    }
+}
+
+fn set_lang(lang: Lang) {
+    RUSSIAN.store(lang == Lang::Ru, Ordering::Relaxed);
+}
 
 /// Имя программы: мьютекс одного экземпляра, автозапуск.
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -78,7 +96,10 @@ const USAGE: &str =
   --dump-video  сохранять видео в файлы .h264 туда же (смотреть в VLC или ffplay)\n\
   --dump-audio  сохранять сыгранный звук в файлы .wav туда же";
 
-fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
+fn parse_args(
+    lang: impl Fn() -> Lang,
+    mut it: impl Iterator<Item = String>,
+) -> Result<Args, String> {
     let mut args = Args {
         name: None,
         hidden: false,
@@ -99,13 +120,13 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
     };
     while let Some(a) = it.next() {
         match a.as_str() {
-            "--name" => args.name = Some(it.next().ok_or("после --name нужно имя")?),
+            "--name" => args.name = Some(it.next().ok_or_else(|| lang().texts().missing_name)?),
             "--hidden" => args.hidden = true,
             "--mdns" => {
                 args.backend = match it.next().as_deref() {
                     Some("windows") => Backend::Windows,
                     Some("mdns-sd") => Backend::MdnsSd,
-                    other => return Err(format!("неизвестный способ mDNS: {other:?}")),
+                    other => return Err(lang().unknown_mdns(other)),
                 }
             }
             "--capture" => args.capture = true,
@@ -121,11 +142,11 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
                     Some("auto") => DecoderChoice::Auto,
                     Some("hardware") => DecoderChoice::Hardware,
                     Some("software") => DecoderChoice::Software,
-                    other => return Err(format!("неизвестный декодер: {other:?}")),
+                    other => return Err(lang().unknown_decoder(other)),
                 }
             }
             "-h" | "--help" => return Err(USAGE.to_owned()),
-            other => return Err(format!("неизвестный аргумент «{other}»\n{USAGE}")),
+            other => return Err(format!("{}\n{USAGE}", lang().unknown_arg(other))),
         }
     }
     Ok(args)
@@ -204,19 +225,19 @@ fn mdns_sd(id: &DeviceIdentity) -> Result<Box<dyn Advertiser>, String> {
     ))
 }
 
-fn make_advertiser(backend: Backend, id: &DeviceIdentity) -> Result<Box<dyn Advertiser>, String> {
+fn make_advertiser(backend: Backend, id: &DeviceIdentity) -> Result<Box<dyn Advertiser>, Failure> {
     match backend {
-        Backend::MdnsSd => mdns_sd(id),
+        Backend::MdnsSd => mdns_sd(id).map_err(Failure::discovery),
         #[cfg(windows)]
         Backend::Windows => match mirror_win::dnssd::WindowsDnsSdAdvertiser::new() {
             Ok(a) => Ok(Box::new(a)),
             Err(e) => {
                 tracing::warn!("Windows DNS-SD недоступен ({e}), переключаюсь на mdns-sd");
-                mdns_sd(id)
+                mdns_sd(id).map_err(Failure::discovery)
             }
         },
         #[cfg(not(windows))]
-        Backend::Windows => Err("--mdns windows работает только на Windows".into()),
+        Backend::Windows => Err(Failure::localized(|l| l.texts().windows_only.into())),
     }
 }
 
@@ -324,7 +345,7 @@ struct AppHost {
     advert: tokio::sync::watch::Sender<Advert>,
     access: Arc<rtsp::Access>,
     #[cfg(windows)]
-    tray: Option<tray_icon::TrayIcon>,
+    tray: Option<tray::Tray>,
 }
 
 impl viewer::window::Host for AppHost {
@@ -348,11 +369,20 @@ impl viewer::window::Host for AppHost {
             }
         }
         let mut c = self.config.borrow_mut();
-        if c.name != s.name {
-            tracing::info!("ПК переименован: «{}» → «{}»", c.name, s.name);
+        // Смена языка не должна записывать временное имя из --name в файл.
+        let renamed = self.advert.borrow().name != s.name;
+        if renamed {
+            tracing::info!(
+                "ПК переименован: «{}» → «{}»",
+                self.advert.borrow().name,
+                s.name
+            );
+        }
+        if c.language != s.language || renamed {
+            set_lang(s.lang());
             #[cfg(windows)]
             if let Some(t) = &self.tray {
-                let _ = t.set_tooltip(Some(tray_tooltip(&s.name)));
+                t.update(s.lang(), &s.name);
             }
         }
         if c.pin != s.pin {
@@ -369,7 +399,12 @@ impl viewer::window::Host for AppHost {
             changed
         });
         let new = config::Config {
-            name: s.name.clone(),
+            language: s.language,
+            name: if renamed {
+                s.name.clone()
+            } else {
+                c.name.clone()
+            },
             on_top: s.on_top,
             fullscreen: s.fullscreen,
             close_to_tray: s.close_to_tray,
@@ -397,21 +432,42 @@ impl viewer::window::Host for AppHost {
     }
 }
 
-#[cfg(windows)]
-fn tray_tooltip(name: &str) -> String {
-    format!("RepeatMyScreen – «{name}»")
+// Диагностика для журнала остаётся прежней. В окне на английском
+// вместо внутренних ошибок библиотек показываем причину и что делать.
+struct Failure {
+    log: String,
+    english: String,
 }
 
-fn run(args: Args) -> Result<(), String> {
+impl Failure {
+    fn localized(message: impl Fn(Lang) -> String) -> Self {
+        Self {
+            log: message(Lang::Ru),
+            english: message(Lang::En),
+        }
+    }
+
+    fn discovery(log: String) -> Self {
+        Self::localized(|lang| lang.discovery_error(&log))
+    }
+}
+
+impl From<String> for Failure {
+    fn from(log: String) -> Self {
+        Self::localized(|lang| lang.internal_error(&log))
+    }
+}
+
+fn run(args: Args, mut cfg: config::Config) -> Result<(), Failure> {
     let dir = data_dir();
     #[cfg(windows)]
     migrate_old_autostart();
     let id = DeviceIdentity::load_or_create(&dir)
-        .map_err(|e| format!("идентичность в {}: {e}", dir.display()))?;
+        .map_err(|e| Failure::localized(|l| l.identity_error(&dir, &e)))?;
     tracing::info!(device_id = %id.device_id(), dir = %dir.display(), "идентичность загружена");
 
-    let mut cfg = config::load(&dir);
-    let fallback = viewer::home::Settings::default().name;
+    let system_lang = config::system_language();
+    let fallback = cfg.language.resolve(system_lang).texts().pc.to_owned();
     cfg.name = viewer::home::clean_name(&cfg.name, MAX_NAME_BYTES).unwrap_or(fallback);
     // Ключи командной строки – только на этот запуск, в файл не пишутся.
     let name = args
@@ -491,7 +547,8 @@ fn run(args: Args) -> Result<(), String> {
         let notify = viewer::window::notifier(event_loop.create_proxy());
         let quit = quit_tx.clone();
         tray::create(
-            &tray_tooltip(&name),
+            cfg.language.resolve(system_lang),
+            &name,
             tray::Actions {
                 notify: Box::new(notify),
                 quit: Box::new(move || {
@@ -510,6 +567,8 @@ fn run(args: Args) -> Result<(), String> {
 
     let mut options = viewer::ViewerOptions {
         settings: viewer::home::Settings {
+            language: cfg.language,
+            system_lang,
             name,
             on_top: cfg.on_top || args.on_top,
             fullscreen: cfg.fullscreen || args.fullscreen,
@@ -562,7 +621,9 @@ fn run(args: Args) -> Result<(), String> {
         })
         .map_err(|e| e.to_string())?;
     viewer::window::run(event_loop, slot, options, host)?;
-    server.join().map_err(|_| "поток сервера упал".to_owned())?
+    server
+        .join()
+        .map_err(|_| Failure::localized(|l| l.texts().server_crash.to_owned()))?
 }
 
 /// Объявляет обе службы под именем `name`. Если системный DNS-SD отказал на
@@ -629,18 +690,18 @@ fn serve(
     disconnect: tokio::sync::watch::Receiver<u64>,
     mut quit: tokio::sync::watch::Receiver<bool>,
     mut adverts: tokio::sync::watch::Receiver<Advert>,
-) -> Result<(), String> {
+) -> Result<(), Failure> {
     let runtime = tokio::runtime::Runtime::new().map_err(|e| format!("tokio: {e}"))?;
 
     // Сначала занимаем порт: объявлять службу без работающего сервера бессмысленно.
     let listeners = runtime
         .block_on(async { rtsp::bind(DEFAULT_PORT) })
-        .map_err(|e| format!("порт TCP {DEFAULT_PORT} занят или недоступен: {e}"))?;
+        .map_err(|e| Failure::localized(|l| l.port_error(DEFAULT_PORT, &e)))?;
     tracing::info!("RTSP-сервер слушает порт {DEFAULT_PORT}");
 
     let advert = adverts.borrow_and_update().clone();
     let mut adv = make_advertiser(args.backend, &id)?;
-    let mut regs = advertise(&mut adv, &id, &advert)?;
+    let mut regs = advertise(&mut adv, &id, &advert).map_err(Failure::discovery)?;
     let name = advert.name;
 
     let receiver = Arc::new(rtsp::Receiver::new(
@@ -750,7 +811,13 @@ fn main() {
     #[cfg(not(windows))]
     let console = true;
 
-    let args = match parse_args(std::env::args().skip(1)) {
+    // До переноса данных и открытия журнала читаем файл только для сообщений.
+    let early_lang = || {
+        config::load(&data_dir())
+            .language
+            .resolve(config::system_language())
+    };
+    let args = match parse_args(early_lang, std::env::args().skip(1)) {
         Ok(a) => a,
         Err(msg) => {
             tell(&msg, false);
@@ -764,10 +831,7 @@ fn main() {
         Some(guard) => guard,
         None => {
             if !mirror_win::instance::signal_show(APP) {
-                tell(
-                    "RepeatMyScreen уже запущен – его значок с бабочкой в трее, рядом с часами.",
-                    false,
-                );
+                tell(early_lang().texts().already_running, false);
             }
             return;
         }
@@ -801,20 +865,24 @@ fn main() {
         .with(console.then(|| tracing_subscriber::fmt::layer().with_ansi(ansi)))
         .with(file)
         .init();
+    let cfg = config::load(&data_dir());
+    set_lang(cfg.language.resolve(config::system_language()));
     // Без консоли сообщение о падении иначе не увидеть: пишем его в журнал
     // (с местом в коде) и показываем окном.
     std::panic::set_hook(Box::new(|info| {
         let trace = std::backtrace::Backtrace::force_capture();
         tracing::error!("программа упала: {info}\n{trace}");
-        tell(
-            &format!("RepeatMyScreen упал: {info}\n\nПодробности – в журнале."),
-            true,
-        );
+        tell(&current_lang().crashed(info), true);
     }));
 
-    if let Err(e) = run(args) {
-        tracing::error!("{e}");
-        tell(&format!("RepeatMyScreen остановился: {e}"), true);
+    if let Err(e) = run(args, cfg) {
+        tracing::error!("{}", e.log);
+        let lang = current_lang();
+        let reason = match lang {
+            Lang::Ru => e.log,
+            Lang::En => e.english,
+        };
+        tell(&lang.stopped(&reason), true);
         std::process::exit(1);
     }
 }
@@ -844,7 +912,7 @@ mod tests {
     }
 
     fn parse(v: &[&str]) -> Result<Args, String> {
-        parse_args(v.iter().map(|s| s.to_string()))
+        parse_args(|| Lang::Ru, v.iter().map(|s| s.to_string()))
     }
 
     #[test]

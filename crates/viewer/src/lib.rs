@@ -9,6 +9,7 @@ pub mod bridge;
 
 pub use bridge::{Decoder, DecoderFactory, UiEvent, VideoBridge};
 pub mod home;
+pub mod i18n;
 pub mod window;
 
 pub use window::ViewerOptions;

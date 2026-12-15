@@ -299,7 +299,7 @@ impl ViewerApp {
     }
 
     fn start_mirror(&mut self, el: &ActiveEventLoop, stream: u64, title: String) {
-        self.home.status = Some(format!("Подключается «{title}»…"));
+        self.home.connecting_to = Some(title.clone());
         self.mirror = Some(Mirror {
             stream,
             title: title.clone(),
@@ -309,7 +309,7 @@ impl ViewerApp {
             w.renderer.clear();
             w.unshown = None;
             w.window
-                .set_title(&window_title(&title, self.home.settings.on_top));
+                .set_title(&window_title(&title, &self.home.settings));
             if self.home.settings.fullscreen {
                 w.window.set_fullscreen(Some(Fullscreen::Borderless(None)));
             }
@@ -324,7 +324,7 @@ impl ViewerApp {
         if self.mirror.take().is_none() {
             return;
         }
-        self.home.status = None;
+        self.home.connecting_to = None;
         if let Some(c) = &self.options.clock {
             c.video_stopped();
         }
@@ -494,7 +494,7 @@ impl ViewerApp {
         if let Some(w) = &self.win {
             w.window.set_window_level(level(s.on_top));
             if let Some(m) = &self.mirror {
-                w.window.set_title(&window_title(&m.title, s.on_top));
+                w.window.set_title(&window_title(&m.title, s));
             }
             w.window.request_redraw();
         }
@@ -578,10 +578,10 @@ impl ViewerApp {
     }
 }
 
-fn window_title(phone: &str, on_top: bool) -> String {
+fn window_title(phone: &str, settings: &Settings) -> String {
     // Коротко: портретное окно узкое, длинный заголовок обрежется.
-    let pin = if on_top {
-        " (поверх окон)"
+    let pin = if settings.on_top {
+        settings.lang().texts().pinned
     } else {
         ""
     };
@@ -708,6 +708,27 @@ impl ApplicationHandler<UiEvent> for ViewerApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn title_follows_language_and_window_level() {
+        use crate::i18n::Language;
+        let mut settings = Settings {
+            language: Language::Ru,
+            on_top: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            window_title("iPhone", &settings),
+            "iPhone (поверх окон) – RepeatMyScreen"
+        );
+        settings.language = Language::En;
+        assert_eq!(
+            window_title("iPhone", &settings),
+            "iPhone (always on top) – RepeatMyScreen"
+        );
+        settings.on_top = false;
+        assert_eq!(window_title("iPhone", &settings), "iPhone – RepeatMyScreen");
+    }
 
     #[test]
     fn window_fits_screen() {

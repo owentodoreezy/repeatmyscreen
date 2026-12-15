@@ -19,3 +19,12 @@ pub mod nv12;
 
 #[cfg(windows)]
 pub mod autostart;
+
+/// Язык интерфейса пользователя, независимо от региональных форматов.
+#[cfg(windows)]
+pub fn ui_language() -> viewer::i18n::Lang {
+    // Функция не принимает указателей и не требует инициализации.
+    viewer::i18n::Lang::from_windows(unsafe {
+        windows::Win32::Globalization::GetUserDefaultUILanguage()
+    })
+}
